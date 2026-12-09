@@ -302,6 +302,27 @@ class GitHubHostTest {
     }
 
     @Test
+    void findsResolvedThreadsAndResolvesOneByItsRootComment() {
+        String threads = """
+                {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+                  {"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":41,"body":"a"}]}},
+                  {"id":"T2","isResolved":true,"comments":{"nodes":[{"databaseId":42,"body":"b"}]}}]}}}}}
+                """;
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql"))
+                .andRespond(withSuccess(threads, MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql"))
+                .andRespond(withSuccess(threads, MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql")).andExpect(capture())
+                .andRespond(withSuccess("{\"data\":{}}", MediaType.APPLICATION_JSON));
+        GitHubHost host = host(Map.of());
+
+        assertThat(host.resolvedThreadRoots(REF)).containsExactly(42L);
+        assertThat(host.resolveThread(REF, new HostComment(41, "a", "src/App.java", 3, false))).isTrue();
+        server.verify();
+        assertThat(bodies.getLast().path("variables").path("id").asText()).isEqualTo("T1");
+    }
+
+    @Test
     void graphqlUrlForGithubDotCom() {
         GitHubProperties p = TestSupport.bind("reviewbot.github", GitHubProperties.class, Map.of());
         assertThat(GitHubApi.forTesting(RestClient.builder(), p).graphqlUri()).hasToString("https://api.github.com/graphql");
