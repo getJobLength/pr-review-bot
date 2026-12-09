@@ -106,12 +106,24 @@ jobs:
             [ -n "$SERVICE_ACCOUNT_ID" ] && export ANTHROPIC_SERVICE_ACCOUNT_ID="$SERVICE_ACCOUNT_ID"
             [ -n "$WORKSPACE_ID" ] && export ANTHROPIC_WORKSPACE_ID="$WORKSPACE_ID"
             export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/anthropic-oidc-token"
+            # Replaces the token file only with a real token, so a failed refresh keeps the previous one.
             fetch_token() {
-              curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"                 "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com"                 | jq -r .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.tmp"                 && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.tmp" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+              local response token
+              response=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com") || return 1
+              token=$(printf '%s' "$response" | jq -er .value) || return 1
+              [ -n "$token" ] || return 1
+              printf '%s' "$token" > "$ANTHROPIC_IDENTITY_TOKEN_FILE.tmp"
+              mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.tmp" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
             }
-            fetch_token
+            if ! fetch_token; then
+              echo "::error title=Keyless auth::Could not get a GitHub OIDC token. Does the workflow have 'permissions: id-token: write'?"
+              exit 1
+            fi
             # GitHub's tokens expire after about 5 minutes and each can be exchanged only once; the SDK rereads the
-            # file at every exchange, so keep a fresh one there for the whole review.
-            ( while sleep 60; do fetch_token || true; done ) &
+            # file at every exchange, so keep a fresh one there for the whole review, and stop when the step ends.
+            ( while sleep 60; do fetch_token || echo "::warning::Refreshing the GitHub OIDC token failed; retrying"; done ) &
+            refresher=$!
+            trap 'kill "$refresher" 2>/dev/null || true' EXIT
           fi
           java -jar app/target/pr-review-bot.jar github-event
