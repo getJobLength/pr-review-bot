@@ -89,9 +89,11 @@ public class AnthropicLlmProvider implements LlmProvider {
         for (ContentBlock block : message.content()) {
             if (block.toolUse().isPresent()) {
                 JsonNode input = block.toolUse().get()._input().convert(JsonNode.class);
-                if (input != null && input.toString().contains("<parameter name=")) {
+                String embedded = embeddedParameter(input, schema.schema());
+                if (embedded != null) {
                     // Seen in practice: the model wrote the remaining tool parameters as markup inside one string.
-                    throw new LlmException(name, 0, true, "malformed tool call (parameters embedded in a string value)", null);
+                    throw new LlmException(name, 0, true,
+                            "malformed tool call (parameter '" + embedded + "' embedded in a string value)", null);
                 }
                 return input;
             }
@@ -102,6 +104,27 @@ public class AnthropicLlmProvider implements LlmProvider {
             block.text().ifPresent(t -> text.append(t.text()));
         }
         return JsonExtraction.parseObject(name, text.toString());
+    }
+
+    /**
+     * Detects a tool call where the model wrote later parameters as {@code <parameter name="x">} markup inside an
+     * earlier string value: a top-level property is missing (or null) and some string mentions that markup for it.
+     * Code that merely quotes such markup (for example in a review finding) does not trigger this, because then every
+     * property is present. Returns the embedded property name, or null.
+     */
+    static String embeddedParameter(JsonNode input, JsonNode schema) {
+        if (input == null || !input.isObject()) {
+            return null;
+        }
+        String text = input.toString();
+        for (var it = schema.path("properties").fieldNames(); it.hasNext(); ) {
+            String property = it.next();
+            JsonNode value = input.get(property);
+            if ((value == null || value.isNull()) && text.contains("<parameter name=\\\"" + property + "\\\">")) {
+                return property;
+            }
+        }
+        return null;
     }
 
     static Tool.InputSchema toInputSchema(JsonNode schema) {
