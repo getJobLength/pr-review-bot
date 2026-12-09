@@ -189,6 +189,20 @@ class ConversationalReviewTest {
     }
 
     @Test
+    void incrementalReviewSkipsFilesThatOnlyCameInWithAMergeOfTheTargetBranch() {
+        run(Mode.AUTO);
+        reviewPrompts.clear();
+        host.push("c2");
+        String fromMain = EXTRA_DIFF.replace(EXTRA, "src/main/java/com/acme/FromMain.java").replace("Extra", "FromMain");
+        host.incrementalDiffs.put("c1..c2", fromMain); // the PR's own diff did not change
+
+        ReviewOutcome second = run(Mode.AUTO);
+
+        assertThat(reviewPrompts).isEmpty();
+        assertThat(second.findings()).isEmpty();
+    }
+
+    @Test
     void reviewsOnlyNewCommitsAfterAPush() {
         run(Mode.AUTO);
         reviewPrompts.clear();
