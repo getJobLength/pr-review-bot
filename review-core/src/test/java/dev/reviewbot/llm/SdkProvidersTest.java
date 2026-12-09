@@ -97,6 +97,20 @@ class SdkProvidersTest {
     }
 
     @Test
+    void quotingParameterMarkupInAFindingIsNotAMalformedCall() throws Exception {
+        ObjectMapper m = new ObjectMapper();
+        JsonNode finding = m.readTree("""
+                {"findings":[{"path":"A.java","line":3,"severity":"minor","category":"bug","title":"t",
+                  "body":"The check looks for <parameter name=\\"walkthrough\\"> in the input.","suggestion":null}]}
+                """);
+        assertThat(AnthropicLlmProvider.embeddedParameter(finding, ReviewSchemas.FINDINGS.schema())).isNull();
+        JsonNode mangled = m.readTree("""
+                {"overview":"Text.</overview>\\n<parameter name=\\"walkthrough\\">[]"}
+                """);
+        assertThat(AnthropicLlmProvider.embeddedParameter(mangled, ReviewSchemas.SUMMARY.schema())).isEqualTo("walkthrough");
+    }
+
+    @Test
     void anthropicAsksForASingleToolCallAndReturnsItsInput() {
         responses.add(new Canned(200, """
                 {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
