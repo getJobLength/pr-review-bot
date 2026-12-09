@@ -63,6 +63,7 @@ class ConversationalReviewTest {
     private CommentFormatter formatter;
 
     private volatile RuntimeException modelError;
+    private volatile boolean summaryStillWorks;
 
     private final LlmProvider model = new LlmProvider() {
         @Override
@@ -72,7 +73,7 @@ class ConversationalReviewTest {
 
         @Override
         public JsonNode completeJson(String system, String user, JsonSchema schema) {
-            if (modelError != null) {
+            if (modelError != null && !(summaryStillWorks && schema.name().equals(ReviewSchemas.SUMMARY.name()))) {
                 throw modelError;
             }
             try {
@@ -203,6 +204,29 @@ class ConversationalReviewTest {
         assertThat(host.comments).isEmpty();
         assertThat(host.inlinePosted).isEmpty();
         assertThat(host.descriptions).isEmpty();
+    }
+
+    @Test
+    void anAccessErrorOfOneProviderStillPostsWhatTheOthersProduced() {
+        modelError = new dev.reviewbot.llm.LlmException("fake", 401, false, "HTTP 401: invalid x-api-key", null);
+        summaryStillWorks = true;
+        ReviewOutcome outcome = run(Mode.AUTO);
+        assertThat(outcome.reviewErrors()).isEqualTo(1);
+        assertThat(host.summaryBody()).contains("Adds a raw SQL lookup.");
+    }
+
+    @Test
+    void incrementalReviewSkipsFilesThatOnlyCameInWithAMergeOfTheTargetBranch() {
+        run(Mode.AUTO);
+        reviewPrompts.clear();
+        host.push("c2");
+        String fromMain = EXTRA_DIFF.replace(EXTRA, "src/main/java/com/acme/FromMain.java").replace("Extra", "FromMain");
+        host.incrementalDiffs.put("c1..c2", fromMain); // the PR's own diff did not change
+
+        ReviewOutcome second = run(Mode.AUTO);
+
+        assertThat(reviewPrompts).isEmpty();
+        assertThat(second.findings()).isEmpty();
     }
 
     @Test

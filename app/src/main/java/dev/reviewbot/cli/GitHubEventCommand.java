@@ -198,7 +198,9 @@ public class GitHubEventCommand implements CommandLineRunner, ExitCodeGenerator 
 
     /** A bad key or no credit is a setup problem, not a failed build: warn in the workflow log and exit 0. */
     private int accessProblem(String message) {
-        out.println("::warning title=AI review skipped::" + message.replace("\n", " "));
+        // Workflow command data must escape %, CR and LF.
+        out.println("::warning title=AI review skipped::"
+                + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"));
         out.println(message);
         return 0;
     }

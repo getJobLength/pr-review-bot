@@ -136,4 +136,26 @@ class CostControlTest {
             }
         }
     }
+
+    @Test
+    void routedProviderKeepsTheConfiguredFallbacksBehindIt() {
+        ReviewBotProperties p = props(Map.of("reviewbot.review.strategy", "fallback", "reviewbot.review.providers", "opus"));
+        dev.reviewbot.llm.ProviderRegistry registry = new dev.reviewbot.llm.ProviderRegistry(p,
+                (name, config) -> new dev.reviewbot.llm.LlmProvider() {
+                    @Override
+                    public String name() {
+                        return name;
+                    }
+
+                    @Override
+                    public com.fasterxml.jackson.databind.JsonNode completeJson(String system, String user,
+                            dev.reviewbot.llm.JsonSchema schema) {
+                        throw new UnsupportedOperationException();
+                    }
+                }, d -> { });
+        ReviewStrategies strategies = new ReviewStrategies(p, registry, Executors.newVirtualThreadPerTaskExecutor(),
+                new FindingMerger());
+        assertThat(strategies.reviewExecutor(dev.reviewbot.context.RepoGuidelines.NONE, List.of("sonnet")).describe())
+                .contains("sonnet").contains("opus").matches("(?s).*sonnet.*opus.*");
+    }
 }
