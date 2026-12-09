@@ -77,7 +77,7 @@ public class RepoGuidelinesLoader {
         for (Learning l : recent) {
             sb.append("- ").append(l.text()).append(l.path() == null ? "" : " (applies to `" + l.path() + "`)").append('\n');
         }
-        return new RepoGuidelines(sb.toString(), base.ignore(), base.pathInstructions(), base.autoReview(), base.profile());
+        return base.withInstructions(sb.toString());
     }
 
     private RepoGuidelines loadFiles(PullRequestHost host, PullRequestInfo pr) {
