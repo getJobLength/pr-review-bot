@@ -218,6 +218,19 @@ class GitHubHostTest {
     }
 
     @Test
+    void incompleteReviewTitleStillReportsFindings() {
+        server.expect(once(), requestTo(REPO + "/check-runs")).andExpect(capture())
+                .andRespond(withSuccess("{\"id\":1}", MediaType.APPLICATION_JSON));
+        ReviewOutcome incomplete = new ReviewOutcome(PR, null, null, List.of(finding(3, Severity.CRITICAL)), List.of(), 0, 0, 2,
+                Severity.MINOR, "fake", null);
+        host(Map.of("reviewbot.github.check-run-fail-on", "critical")).publishStatus(REF, PR, incomplete);
+        server.verify();
+        assertThat(bodies.getFirst().path("conclusion").asText()).isEqualTo("failure");
+        assertThat(bodies.getFirst().path("output").path("title").asText())
+                .isEqualTo("Review incomplete: 2 batch(es) failed; 1 finding(s), 1 critical");
+    }
+
+    @Test
     void codeSearchScopesToRepositoryAndReturnsFragments() {
         server.expect(once(), requestTo(API + "/search/code?q=UserService%20repo%3Aocto%2Fapp&per_page=3"))
                 .andExpect(header(HttpHeaders.ACCEPT, "application/vnd.github.text-match+json"))
