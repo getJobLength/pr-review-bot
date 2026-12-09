@@ -287,8 +287,7 @@ static_analysis:
 
 The GitHub Actions workflow has a commented-out step for this. Run analyzers only on `pull_request` events: comment
 events check out the default branch, so their reports would describe other code. Reports from a pull request's own
-code are untrusted input; the parser disables XML entities and DTDs and skips files over 20 MB. The bot's own comments carry hidden markers, so it never
-answers itself.
+code are untrusted input; the parser disables XML entities and DTDs and skips files over 20 MB.
 
 ### Repository guidelines
 
@@ -335,7 +334,8 @@ Comment on the pull request (or in a review thread) mentioning the bot:
 | `@reviewbot ignore` in the PR description | No automatic reviews for this PR |
 | `@reviewbot summary` in the PR description | Marks where the summary section goes (otherwise it is appended) |
 
-Quoted text and code in a comment are not treated as commands.
+Quoted text and code in a comment are not treated as commands. The bot's own comments carry hidden markers, so it never
+answers itself.
 
 ---
 
