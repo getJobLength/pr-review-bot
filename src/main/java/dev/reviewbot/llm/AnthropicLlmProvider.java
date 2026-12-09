@@ -1,0 +1,114 @@
+package dev.reviewbot.llm;
+
+import com.anthropic.client.AnthropicClient;
+import com.anthropic.client.okhttp.AnthropicOkHttpClient;
+import com.anthropic.core.JsonValue;
+import com.anthropic.errors.AnthropicException;
+import com.anthropic.errors.AnthropicIoException;
+import com.anthropic.errors.AnthropicRetryableException;
+import com.anthropic.errors.AnthropicServiceException;
+import com.anthropic.models.messages.ContentBlock;
+import com.anthropic.models.messages.Message;
+import com.anthropic.models.messages.MessageCreateParams;
+import com.anthropic.models.messages.StopReason;
+import com.anthropic.models.messages.Tool;
+import com.anthropic.models.messages.ToolChoiceTool;
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.reviewbot.config.ReviewBotProperties;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Anthropic Messages API. Structured output is obtained by offering one tool whose input schema is the requested
+ * schema and forcing the model to call it ({@code tool_choice: {type: "tool"}}); the tool input is the answer.
+ */
+public class AnthropicLlmProvider implements LlmProvider {
+
+    private final String name;
+    private final ReviewBotProperties.Provider config;
+    private final AnthropicClient client;
+
+    public AnthropicLlmProvider(String name, ReviewBotProperties.Provider config) {
+        this.name = name;
+        this.config = config;
+        if (config.apiKey() == null || config.apiKey().isBlank()) {
+            throw new IllegalStateException("Provider '" + name + "' (anthropic) has no api-key configured");
+        }
+        AnthropicOkHttpClient.Builder builder = AnthropicOkHttpClient.builder()
+                .apiKey(config.apiKey())
+                .maxRetries(0) // retries are handled by RetryingLlmProvider
+                .timeout(config.timeout());
+        if (config.baseUrl() != null && !config.baseUrl().isBlank()) {
+            builder.baseUrl(config.baseUrl());
+        }
+        this.client = builder.build();
+    }
+
+    @Override
+    public String name() {
+        return name;
+    }
+
+    @Override
+    public JsonNode completeJson(String system, String user, JsonSchema schema) {
+        String toolName = "submit_" + schema.name();
+        Tool tool = Tool.builder()
+                .name(toolName)
+                .description(schema.description() == null ? "Submit the result." : schema.description())
+                .inputSchema(toInputSchema(schema.schema()))
+                .build();
+        MessageCreateParams.Builder params = MessageCreateParams.builder()
+                .model(config.model())
+                .maxTokens(config.maxTokens())
+                .system(system)
+                .addUserMessage(user)
+                .addTool(tool)
+                .toolChoice(ToolChoiceTool.builder().name(toolName).build());
+        if (config.temperature() != null) {
+            // Not exposed by this SDK version (newer models reject sampling parameters); sent raw if configured.
+            params.putAdditionalBodyProperty("temperature", JsonValue.from(config.temperature()));
+        }
+        Message message;
+        try {
+            message = client.messages().create(params.build());
+        } catch (AnthropicServiceException e) {
+            throw new LlmException(name, e.statusCode(), LlmException.isRetryableStatus(e.statusCode()), "HTTP " + e.statusCode() + ": " + e.getMessage(), e);
+        } catch (AnthropicIoException | AnthropicRetryableException e) {
+            throw new LlmException(name, 0, true, "network error: " + e.getMessage(), e);
+        } catch (AnthropicException e) {
+            throw new LlmException(name, 0, false, e.getMessage(), e);
+        }
+        if (message.stopReason().map(StopReason.MAX_TOKENS::equals).orElse(false)) {
+            throw new LlmException(name, "output hit max-tokens (" + config.maxTokens() + "); raise reviewbot.providers." + name + ".max-tokens");
+        }
+        for (ContentBlock block : message.content()) {
+            if (block.toolUse().isPresent()) {
+                return block.toolUse().get()._input().convert(JsonNode.class);
+            }
+        }
+        // Should not happen with a forced tool choice; accept a JSON text answer as a last resort.
+        StringBuilder text = new StringBuilder();
+        for (ContentBlock block : message.content()) {
+            block.text().ifPresent(t -> text.append(t.text()));
+        }
+        return JsonExtraction.parseObject(name, text.toString());
+    }
+
+    static Tool.InputSchema toInputSchema(JsonNode schema) {
+        Tool.InputSchema.Builder b = Tool.InputSchema.builder().type(JsonValue.from("object"));
+        Map<String, JsonValue> props = new LinkedHashMap<>();
+        schema.path("properties").properties().forEach(e -> props.put(e.getKey(), JsonValue.fromJsonNode(e.getValue())));
+        b.properties(Tool.InputSchema.Properties.builder().putAllAdditionalProperties(props).build());
+        List<String> required = new ArrayList<>();
+        schema.path("required").forEach(r -> required.add(r.asText()));
+        b.required(required);
+        schema.properties().forEach(e -> {
+            if (!List.of("type", "properties", "required").contains(e.getKey())) {
+                b.putAdditionalProperty(e.getKey(), JsonValue.fromJsonNode(e.getValue()));
+            }
+        });
+        return b.build();
+    }
+}

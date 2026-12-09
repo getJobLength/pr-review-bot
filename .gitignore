@@ -1,0 +1,7 @@
+target/
+.env
+config/application.yml
+*.iml
+.idea/
+.vscode/
+*.log

@@ -1,0 +1,125 @@
+# Example configuration for bitbucket-review-bot.
+#
+# Copy to ./config/application.yml (picked up automatically when the app runs from this folder, and mounted into the
+# container by docker-compose.yml) and adjust. Secrets stay in environment variables (see .env.example); ${VAR:default}
+# placeholders are resolved by Spring Boot.
+
+reviewbot:
+  bitbucket:
+    base-url: https://api.bitbucket.org/2.0
+    # Preferred: a repository, project or workspace access token with scopes pullrequest:write + repository:read.
+    # Comments then appear as the token's bot user.
+    access-token: ${BITBUCKET_ACCESS_TOKEN:}
+    # Alternative: an Atlassian account email + Bitbucket API token (HTTP Basic). Comments appear as that user.
+    username: ${BITBUCKET_USERNAME:}
+    api-token: ${BITBUCKET_API_TOKEN:}
+    # Must equal the "Secret" set on the Bitbucket webhook. Requests with a wrong/missing X-Hub-Signature get 401.
+    webhook-secret: ${BITBUCKET_WEBHOOK_SECRET:}
+    allow-unsigned-webhooks: false
+    timeout: 30s
+
+  # ---------------------------------------------------------------- model endpoints
+  # Each provider has a name you pick; strategies below refer to these names.
+  # type: anthropic | openai | openai-compatible
+  providers:
+    claude-opus:                       # strongest reviewer
+      type: anthropic
+      model: claude-opus-5-5
+      api-key: ${ANTHROPIC_API_KEY:}
+      max-tokens: 16000
+    claude-sonnet:                     # cheaper/faster reviewer
+      type: anthropic
+      model: claude-sonnet-5-5
+      api-key: ${ANTHROPIC_API_KEY:}
+      max-tokens: 16000
+    claude-haiku:                      # summaries
+      type: anthropic
+      model: claude-haiku-5-5
+      api-key: ${ANTHROPIC_API_KEY:}
+      max-tokens: 4000
+
+    # OpenAI model IDs below are examples; confirm the exact IDs at https://platform.openai.com/docs/models
+    # (the docs list them by slug).
+    gpt:
+      type: openai
+      model: gpt-6.2-sol               # alternatives: gpt-6.2-astra, gpt-6-luna
+      api-key: ${OPENAI_API_KEY:}
+      max-tokens: 16000
+      response-format: json_schema     # json_schema | json_object | prompt
+      strict: true
+
+    gemini:                            # Gemini through its OpenAI-compatible endpoint
+      type: openai-compatible
+      base-url: https://generativelanguage.googleapis.com/v1beta/openai/
+      model: gemini-3.8-flash
+      api-key: ${GEMINI_API_KEY:}
+      max-tokens: 16000
+      strict: false
+
+    # More openai-compatible examples:
+    # ollama:
+    #   type: openai-compatible
+    #   base-url: http://localhost:11434/v1
+    #   model: qwen3-coder
+    #   response-format: json_object   # many local models do not support json_schema
+    # openrouter:
+    #   type: openai-compatible
+    #   base-url: https://openrouter.ai/api/v1
+    #   model: anthropic/claude-sonnet-5-5
+    #   api-key: ${OPENROUTER_API_KEY:}
+    # azure:
+    #   type: openai-compatible
+    #   base-url: https://<resource>.openai.azure.com/openai/v1/
+    #   model: <deployment-name>
+    #   api-key: ${AZURE_OPENAI_API_KEY:}
+    # vllm:
+    #   type: openai-compatible
+    #   base-url: http://vllm:8000/v1
+    #   model: <served-model-name>
+
+  # ---------------------------------------------------------------- inline findings
+  review:
+    # single:   first provider in the list
+    # fallback: providers tried in order until one succeeds
+    # ensemble: all providers in parallel; findings merged/deduplicated; optional judge consolidates
+    strategy: ensemble
+    providers: [claude-opus, gpt, gemini]
+    judge: claude-opus                 # optional, ensemble only
+    min-severity: minor                # critical | major | minor | nit
+    max-comments: 25
+    max-diff-tokens-per-batch: 24000
+    line-snap-distance: 5
+    trigger-phrase: "@reviewbot review"
+    post-inline: true
+    skip-drafts: true
+    marker-style: html-comment         # html-comment | link-reference
+    ignore:                            # replaces the built-in list (lockfiles, minified, generated, images, ...)
+      - "**/package-lock.json"
+      - "**/yarn.lock"
+      - "**/*.lock"
+      - "**/*.min.js"
+      - "**/generated/**"
+      - "**/target/**"
+      - "**/*.png"
+
+  # ---------------------------------------------------------------- summary comment
+  summary:
+    enabled: true
+    strategy: fallback
+    providers: [claude-haiku, gemini]
+    max-diff-tokens: 48000
+
+  # ---------------------------------------------------------------- codebase context
+  context:
+    full-files: true                   # send full post-change content of changed files
+    max-file-tokens: 6000
+    max-context-tokens: 24000
+    code-search: true                  # Bitbucket code search for usages of changed symbols (best effort)
+    max-search-symbols: 8
+    max-search-results-per-symbol: 3
+    guideline-files: [.reviewbot.yml, REVIEWBOT.md]
+
+  retry:
+    max-attempts: 4
+    initial-backoff: 2s
+    max-backoff: 30s

@@ -1,0 +1,41 @@
+diff --git a/docs/new.md b/docs/new.md
+new file mode 100644
+index 0000000..5555555
+--- /dev/null
++++ b/docs/new.md
+@@ -0,0 +1,2 @@
++# Title
++Body
+\ No newline at end of file
+diff --git a/old/Gone.java b/old/Gone.java
+deleted file mode 100644
+index 6666666..0000000
+--- a/old/Gone.java
++++ /dev/null
+@@ -1,2 +0,0 @@
+-class Gone {
+-}
+diff --git a/src/A.java b/src/B.java
+similarity index 90%
+rename from src/A.java
+rename to src/B.java
+index 7777777..8888888 100644
+--- a/src/A.java
++++ b/src/B.java
+@@ -1,3 +1,3 @@
+ class B {
+-  int a;
++  int b;
+ }
+@@ -20,2 +20,4 @@ class B {
+   void x() {}
++  void y() {}
++  void z() {}
+   void w() {}
+diff --git a/img/logo.png b/img/logo.png
+index 9999999..aaaaaaa 100644
+Binary files a/img/logo.png and b/img/logo.png differ
+diff --git a/src/Pure.java b/src/Moved.java
+similarity index 100%
+rename from src/Pure.java
+rename to src/Moved.java

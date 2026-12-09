@@ -1,0 +1,8 @@
+# Active for "java -jar app.jar review ...": no web server, quieter logs.
+logging:
+  level:
+    root: WARN
+    dev.reviewbot: INFO
+spring:
+  main:
+    log-startup-info: false

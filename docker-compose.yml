@@ -1,0 +1,12 @@
+services:
+  reviewbot:
+    build: .
+    image: bitbucket-review-bot:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    # Optional: mount your own configuration (see application-example.yml).
+    # Spring Boot reads /app/config/application.yml automatically.
+    volumes:
+      - ./config:/app/config:ro

@@ -1,0 +1,264 @@
+# bitbucket-review-bot
+
+A self-hostable AI pull-request reviewer for **Bitbucket Cloud**, in the spirit of CodeRabbit and Greptile, with a
+pluggable multi-LLM provider layer (Anthropic, OpenAI and any OpenAI-compatible endpoint such as Gemini, Ollama,
+OpenRouter, Azure OpenAI and vLLM).
+
+On every new or updated pull request it:
+
+1. fetches the PR, its diff and codebase context (full contents of changed files, repo guidelines, and related usages
+   through Bitbucket code search),
+2. asks one or more models for a **summary** (overview, file walkthrough table, risk level) and for **findings**
+   (path, line, severity, category, explanation, optional suggested code),
+3. checks that each finding points at a line in the diff (moving it to the nearest changed line or dropping it),
+   filters by severity and caps the number of comments,
+4. posts **one summary comment** (updated in place on later runs) and **inline comments** with suggestions.
+
+Tech: Java 21, Spring Boot 3.5, Maven (wrapper included), the official `anthropic-java` and `openai-java` SDKs,
+Jackson, and virtual threads for parallel model calls.
+
+---
+
+## Quick start
+
+```bash
+cp .env.example .env            # fill in the tokens and keys
+./mvnw verify                   # build and run the tests (no network or keys needed)
+java -jar target/bitbucket-review-bot.jar
+```
+
+On Windows use `mvnw.cmd`. The server listens on `:8080` with:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /webhook/bitbucket` | Bitbucket webhook receiver (answers `202` right away and reviews in the background) |
+| `GET /actuator/health` | Health check (plus `/actuator/health/liveness` and `/actuator/health/readiness`) |
+
+Spring Boot does not read `.env` files on its own. Export the variables in your shell, use your IDE's run
+configuration, or use Docker Compose (below).
+
+### Try it on one PR from the command line
+
+```bash
+java -jar target/bitbucket-review-bot.jar review --workspace my-team --repo my-repo --pr 42 --dry-run
+```
+
+`--dry-run` prints the summary and the inline comments instead of posting them. Without it the review is posted just
+like the webhook flow would post it. Add `--force` to review a commit that was already reviewed.
+
+---
+
+## Bitbucket setup
+
+### 1. Credentials
+
+Choose **one** of these:
+
+- **Access token (recommended).** Create a repository, project or workspace access token
+  (*Repository settings → Access tokens*) with the scopes **`pullrequest:write`** and **`repository:read`**.
+  `pullrequest:write` covers reading PRs and posting comments; `repository:read` covers the diff, file contents and
+  code search. Comments show up under the token's bot identity. Set `BITBUCKET_ACCESS_TOKEN`.
+- **API token + user.** Create an Atlassian API token for Bitbucket with the same scopes and set
+  `BITBUCKET_USERNAME` (your Atlassian account email) and `BITBUCKET_API_TOKEN`. Comments show up as that user.
+
+### 2. Webhook
+
+*Repository settings → Webhooks → Add webhook*:
+
+- **URL:** `https://<your-host>/webhook/bitbucket`
+- **Secret:** a long random string, the same value as `BITBUCKET_WEBHOOK_SECRET`. Bitbucket signs each delivery with
+  `X-Hub-Signature: sha256=<HMAC>`. The bot checks it in constant time and answers `401` when it does not match.
+  Without a secret, every webhook is rejected unless you set `reviewbot.bitbucket.allow-unsigned-webhooks=true`
+  (only for local experiments).
+- **Triggers:** Pull Request → **Created**, **Updated**, **Comment created**.
+
+Behaviour per event:
+
+| Event | What happens |
+|---|---|
+| `pullrequest:created` | Review, unless the PR is a draft (`review.skip-drafts`) |
+| `pullrequest:updated` | Review, unless that source commit was already reviewed (title or description edits don't trigger a new review) |
+| `pullrequest:comment_created` | Forced re-run when the comment contains `@reviewbot review` (`review.trigger-phrase`, case-insensitive). The bot's own comments are ignored. |
+
+At most one review per PR runs at a time. A request that arrives during a review runs right after it.
+
+### 3. Code search (optional)
+
+Related-usage context comes from Bitbucket code search (`/2.0/workspaces/{ws}/search/code`). It only works when code
+search is enabled for the workspace. If it is not enabled the bot logs one line and carries on without that context.
+
+---
+
+## Configuration
+
+All settings live under `reviewbot.*` in `application.yml` and are bound to `@ConfigurationProperties` records
+(`ReviewBotProperties`). The built-in [`application.yml`](src/main/resources/application.yml) reads secrets from
+environment variables. [`application-example.yml`](application-example.yml) documents every option. Copy it to
+`config/application.yml`, which Spring Boot picks up automatically and Docker Compose mounts into the container.
+
+You can override any value with an environment variable, for example `REVIEWBOT_REVIEW_MAXCOMMENTS=10`
+(Spring relaxed binding).
+
+### Providers
+
+Providers are named, and the strategies refer to them by name:
+
+```yaml
+reviewbot:
+  providers:
+    claude-opus:  { type: anthropic, model: claude-opus-5-5,  api-key: ${ANTHROPIC_API_KEY:}, max-tokens: 16000 }
+    claude-haiku: { type: anthropic, model: claude-haiku-5-5, api-key: ${ANTHROPIC_API_KEY:} }
+    gpt:          { type: openai,    model: gpt-6.2-sol,      api-key: ${OPENAI_API_KEY:} }
+    gemini:
+      type: openai-compatible
+      base-url: https://generativelanguage.googleapis.com/v1beta/openai/
+      model: gemini-3.8-flash
+      api-key: ${GEMINI_API_KEY:}
+      strict: false
+```
+
+| `type` | How structured output is obtained |
+|---|---|
+| `anthropic` | Messages API with one tool whose `input_schema` is the requested schema and a forced `tool_choice`, so the tool input is the JSON answer |
+| `openai` | Chat Completions with `response_format: json_schema` (`strict` configurable) |
+| `openai-compatible` | Same client with a custom `base-url`. Set `response-format: json_object` or `prompt` for servers that don't support JSON schema (many local Ollama models) |
+
+Default model IDs (all overridable): `claude-opus-5-5` for reviews and `claude-haiku-5-5` for summaries
+(`claude-sonnet-5-5` is a cheaper reviewer); OpenAI `gpt-6.2-sol` (also `gpt-6.2-astra`, `gpt-6-luna`; confirm the exact
+IDs at <https://platform.openai.com/docs/models>, which lists them by slug); Gemini `gemini-3.8-flash` through the
+OpenAI-compatible endpoint.
+
+Providers are created on first use, so only the ones you reference need an API key. Every call is retried with
+exponential backoff and jitter on 408/409/429/5xx and network errors (`reviewbot.retry.*`). The SDKs' own retries are
+turned off.
+
+### Strategies
+
+```yaml
+reviewbot:
+  review:
+    strategy: ensemble            # single | fallback | ensemble
+    providers: [claude-opus, gpt, gemini]
+    judge: claude-opus            # optional, ensemble only
+  summary:
+    strategy: fallback            # single | fallback
+    providers: [claude-haiku, gemini]
+```
+
+- **single**: the first listed provider does the work.
+- **fallback**: providers are tried in order and the first one that succeeds wins.
+- **ensemble**: all providers review in parallel. Findings on the same file, within 3 lines of each other and with
+  similar wording are merged. The merged finding keeps the highest severity and lists the models that agreed
+  ("Reported by: claude-opus, gpt"). With a `judge`, one more call consolidates the merged list: it drops false
+  positives and fixes line numbers. If the judge fails, the merged list is used. Members that fail are skipped.
+
+Summaries and findings have separate provider settings. A cheap fast model can write the summary while a strong one
+(or an ensemble) reviews.
+
+### Review tuning
+
+| Key | Default | Meaning |
+|---|---|---|
+| `review.min-severity` | `minor` | `critical` \| `major` \| `minor` \| `nit` |
+| `review.max-comments` | `25` | Cap on inline comments per run (most severe first) |
+| `review.max-diff-tokens-per-batch` | `24000` | Files are batched by this budget and batches run in parallel. Bigger files are truncated |
+| `review.line-snap-distance` | `5` | A finding on a line outside the diff moves to the nearest changed line within this distance; otherwise it is dropped |
+| `review.ignore` | lockfiles, minified, maps, build output, generated, images, archives | Glob list; replaces the built-in list when set |
+| `review.post-inline` | `true` | `false` lists all findings in the summary comment instead |
+| `review.marker-style` | `html-comment` | How the bot tags its own comments: `<!-- reviewbot:... -->` or `[//]: # (reviewbot:...)` |
+| `context.full-files` | `true` | Send the full post-change content of changed files (line-numbered, `max-file-tokens` each) |
+| `context.code-search` | `true` | Look up usages of changed functions and types (`max-search-symbols`, `max-search-results-per-symbol`) |
+| `context.max-context-tokens` | `24000` | Budget for all extra context in one batch |
+
+### Repository guidelines
+
+Put a `.reviewbot.yml` and/or `REVIEWBOT.md` in the repository:
+
+```yaml
+# .reviewbot.yml
+instructions: |
+  We use constructor injection only; flag field injection.
+  Public REST endpoints must validate input with Bean Validation.
+ignore:
+  - "docs/**"
+  - "**/*.snap"
+```
+
+`REVIEWBOT.md` is used verbatim as instructions. Both files are read from the PR's **destination** commit, so a pull
+request cannot change the rules it is reviewed against. The prompts also tell the models to treat PR content as
+untrusted data.
+
+---
+
+## Self-hosting with Docker
+
+```bash
+cp .env.example .env                                   # fill in
+cp application-example.yml config/application.yml      # optional
+docker compose up -d --build
+docker compose logs -f
+```
+
+The image is multi-stage: Temurin 21 JDK to build, Temurin 21 JRE to run, as a non-root user, with Spring Boot's
+layered jar and a health check. One-off CLI review in the container:
+
+```bash
+docker compose run --rm reviewbot review --workspace my-team --repo my-repo --pr 42 --dry-run
+```
+
+Bitbucket Cloud has to be able to reach the webhook URL. Put the bot behind a reverse proxy with TLS, or use a tunnel
+while testing.
+
+---
+
+## Architecture
+
+```
+dev.reviewbot
+├── bitbucket   BitbucketClient (REST 2.0, redirects, paging), WebhookController, WebhookSignatureVerifier
+├── diff        DiffParser (unified diff → files/hunks/lines), DiffRenderer, LineValidator, PathFilter
+├── context     ContextProvider SPI, changed-files and code-search providers, ContextAssembler, RepoGuidelinesLoader
+├── llm         LlmProvider, Anthropic/OpenAI SDK providers, Retrying/Fallback wrappers, ProviderRegistry
+├── review      ReviewEngine, strategies (single/fallback/ensemble + FindingMerger), prompts, schemas,
+│               ReviewPublisher, CommentFormatter, ReviewService (async + per-PR serialization)
+└── cli         CliRunner (review --workspace --repo --pr [--dry-run])
+```
+
+Extension points (all Spring beans):
+
+- **`ContextProvider`**: register a bean and its snippets are added to every batch, by priority, within the context
+  budget. This is where a Greptile-style retriever would plug in.
+- **`LlmProviderFactory`**: replace it to add other backends (Bedrock, Vertex, ...).
+- **`LlmProvider`**: `JsonNode completeJson(String system, String user, JsonSchema schema)`.
+
+## Development
+
+```bash
+./mvnw verify        # 60+ unit and integration tests, no network
+```
+
+The tests cover the diff parser and line validation, webhook signatures, ensemble merge and dedupe, retries and
+fallback, config binding (including `application-example.yml`), the Bitbucket client (MockRestServiceServer), the real
+SDK clients against a local HTTP server, the webhook endpoint with the full Spring context, the CLI, and an end-to-end
+review with a fake model and a mocked Bitbucket.
+
+## Roadmap
+
+- **Embeddings index** (Greptile-style): index the repository (chunks + embeddings, maybe a code graph) per default
+  branch, keep it current on push webhooks, and retrieve semantically related code through a `ContextProvider`.
+- **Incremental reviews**: on `pullrequest:updated`, review only the commits since the last reviewed commit (from the
+  summary marker), and resolve or update findings that were fixed.
+- **Replies to bot comments**: answer follow-up questions in inline threads and learn from "won't fix" replies.
+- **Bitbucket Data Center / Server** support (REST 1.0 API, different auth and webhook formats).
+- **Code Insights reports**: publish findings as a Bitbucket Code Insights report with annotations, as an alternative
+  to comments, and optionally a merge check.
+- Path-specific instructions in `.reviewbot.yml`, per-repo strategy overrides, cost and token accounting, persistent
+  state (database) for multi-instance deployments, a concurrency limit for model calls.
+
+## Known limitations
+
+- Reviewed-commit tracking and per-PR locking are in memory. Run **one instance**. After a restart, the commit hash in
+  the summary comment still prevents duplicate reviews.
+- Token budgets are estimated (~4 characters per token), not counted exactly.
+- `suggestion` blocks are posted as a fenced block with the `suggestion` language tag. If your Bitbucket does not turn
+  them into one-click suggestions, they display as ordinary code blocks.
