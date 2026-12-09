@@ -120,7 +120,11 @@ public class ReviewEngine {
         if (options.mode() != Mode.FULL && properties.review().incremental() && lastReviewed != null && !headReviewed) {
             Optional<List<FileDiff>> incremental = incrementalDiff(host, ref, lastReviewed, pr.sourceCommit());
             if (incremental.isPresent()) {
-                reviewFiles = incremental.get();
+                // After the target branch was merged into the PR, the range also holds the target's own changes:
+                // keep only files that are part of the pull request.
+                Set<String> prPaths = new HashSet<>();
+                allFiles.forEach(f -> prPaths.add(f.path()));
+                reviewFiles = incremental.get().stream().filter(f -> prPaths.contains(f.path())).toList();
                 incrementalReview = true;
                 scope = "commits " + shortHash(lastReviewed) + ".." + shortHash(pr.sourceCommit()) + " (incremental)";
             }
@@ -267,6 +271,9 @@ public class ReviewEngine {
     Selection select(List<Finding> raw, List<FileDiff> reviewable, List<FileDiff> allFiles) {
         ReviewBotProperties.Review review = properties.review();
         LineValidator validator = new LineValidator(reviewable, review.lineSnapDistance());
+        // Inline comments must also be on lines the pull request changes (an incremental range can contain lines
+        // from a merge of the target branch, which GitHub refuses to comment on).
+        LineValidator prLines = new LineValidator(allFiles, 0);
         Set<String> prPaths = new HashSet<>();
         allFiles.forEach(f -> prPaths.add(f.path()));
         reviewable.forEach(f -> prPaths.add(f.path()));
@@ -287,6 +294,9 @@ public class ReviewEngine {
                 continue;
             }
             Finding v = valid.get();
+            if (prLines.validate(v).filter(p -> p.line() == v.line()).isEmpty()) {
+                continue;
+            }
             String key = v.path() + ":" + v.line() + ":" + v.fingerprint();
             unique.merge(key, v, (a, b) -> a.severity().ordinal() <= b.severity().ordinal() ? a : b);
         }
