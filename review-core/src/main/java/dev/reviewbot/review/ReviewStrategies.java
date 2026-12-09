@@ -55,6 +55,15 @@ public class ReviewStrategies {
         };
     }
 
+    /** Provider for checking whether earlier comments were fixed: {@code review.resolve-providers} or the summary ones. */
+    public LlmProvider resolveProvider() {
+        List<String> names = properties.review().resolveProviders();
+        if (names.isEmpty()) {
+            return summaryProvider();
+        }
+        return names.size() == 1 ? registry.get(names.getFirst()) : new FallbackLlmProvider(registry.getAll(names));
+    }
+
     private static List<String> requireProviders(List<String> names, String key) {
         if (names == null || names.isEmpty()) {
             throw new IllegalStateException(key + " must list at least one provider");

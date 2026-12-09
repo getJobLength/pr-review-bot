@@ -55,6 +55,8 @@ class ConversationalReviewTest {
     private final ConcurrentLinkedQueue<String> reviewPrompts = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<String> reviewSystems = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<String> chatPrompts = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<String> resolvePrompts = new ConcurrentLinkedQueue<>();
+    private volatile boolean fixAnswer = true;
     private FakeHost host;
     private ReviewEngine engine;
     private ConversationService conversation;
@@ -77,6 +79,10 @@ class ConversationalReviewTest {
                              "sequence_diagram":"sequenceDiagram\\n  Client->>UserService: find(id)\\n  UserService->>DB: query",
                              "effort":3,"effort_minutes":20,"risk":"high","risk_rationale":"Data access."}
                             """.formatted(JAVA));
+                }
+                if (schema.name().equals(ReviewSchemas.RESOLVED.name())) {
+                    resolvePrompts.add(user);
+                    return M.readTree("{\"fixed\":" + fixAnswer + ",\"explanation\":\"The query now uses a bound parameter.\"}");
                 }
                 if (schema.name().equals(ReviewSchemas.CHAT.name())) {
                     chatPrompts.add(system + "\n" + user);
@@ -204,6 +210,61 @@ class ConversationalReviewTest {
         ReviewOutcome manual = run(Mode.REVIEW); // nothing new: a manual review looks at everything again
         assertThat(manual.scope()).isEqualTo("all changes");
         assertThat(host.incrementalRequests).hasSize(1);
+    }
+
+    @Test
+    void resolvesEarlierCommentsThatNewCommitsFixed() {
+        run(Mode.AUTO);
+        HostComment sqlComment = host.comments.stream().filter(HostComment::isInline).findFirst().orElseThrow();
+        String fix = """
+                diff --git a/%1$s b/%1$s
+                --- a/%1$s
+                +++ b/%1$s
+                @@ -13,1 +13,1 @@
+                -        String sql = "select * from users where id = " + id;
+                +        User u = repo.queryById(id);
+                """.formatted(JAVA);
+        host.push("c2");
+        host.incrementalDiffs.put("c1..c2", fix);
+        host.files.put("c2:" + JAVA, "line\n".repeat(12) + "        User u = repo.queryById(id);\n" + "line\n".repeat(10));
+
+        ReviewOutcome second = run(Mode.AUTO);
+
+        assertThat(second.autoResolved()).isEqualTo(1);
+        assertThat(resolvePrompts).singleElement().satisfies(p -> assertThat(p)
+                .contains("SQL injection through the id parameter", "13:         User u = repo.queryById(id);", "|+|         User u")
+                .doesNotContain("reviewbot:finding"));
+        assertThat(host.resolvedThreads).containsExactly(sqlComment.id());
+        assertThat(host.replies).anySatisfy(r -> assertThat(r)
+                .startsWith("✅ Addressed in `c2`: The query now uses a bound parameter.").contains("reviewbot:resolved"));
+        assertThat(host.summaryBody()).contains("1 earlier comment(s) addressed by the new commits.");
+
+        // Already resolved: not checked again on the next push.
+        host.push("c3");
+        host.incrementalDiffs.put("c2..c3", fix);
+        host.files.put("c3:" + JAVA, "x\n");
+        assertThat(run(Mode.AUTO).autoResolved()).isZero();
+        assertThat(resolvePrompts).hasSize(1);
+    }
+
+    @Test
+    void keepsCommentsOpenWhenTheModelSaysTheyAreNotFixed() {
+        run(Mode.AUTO);
+        fixAnswer = false;
+        host.push("c2");
+        host.incrementalDiffs.put("c1..c2", """
+                diff --git a/%1$s b/%1$s
+                --- a/%1$s
+                +++ b/%1$s
+                @@ -20,1 +20,1 @@
+                -a
+                +b
+                """.formatted(JAVA));
+        host.files.put("c2:" + JAVA, "line\n".repeat(30));
+        assertThat(run(Mode.AUTO).autoResolved()).isZero();
+        assertThat(resolvePrompts).hasSize(1);
+        assertThat(host.resolvedThreads).isEmpty();
+        assertThat(host.summaryBody()).doesNotContain("addressed by the new commits");
     }
 
     @Test

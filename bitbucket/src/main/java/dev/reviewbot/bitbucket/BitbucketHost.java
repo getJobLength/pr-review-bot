@@ -80,7 +80,22 @@ public class BitbucketHost implements PullRequestHost {
         return true;
     }
 
-    /** Resolves the bot's top-level inline finding comments (Bitbucket's comment resolve endpoint). */
+    /** Resolves one comment thread (Bitbucket's comment resolve endpoint). */
+    @Override
+    public boolean resolveThread(PrRef ref, HostComment root) {
+        if (root.parentId() != null) {
+            return false; // only a thread's top-level comment can be resolved
+        }
+        try {
+            client.resolveComment(ref.owner(), ref.repo(), ref.number(), root.id());
+            return true;
+        } catch (RuntimeException e) {
+            log.debug("Resolving comment {} on {} failed: {}", root.id(), ref, e.getMessage());
+            return false;
+        }
+    }
+
+    /** Resolves the bot's top-level inline finding comments. */
     @Override
     public int resolveBotComments(PrRef ref) {
         int resolved = 0;

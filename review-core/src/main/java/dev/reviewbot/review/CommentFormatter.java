@@ -152,6 +152,10 @@ public class CommentFormatter {
     private void appendFindings(StringBuilder sb, ReviewOutcome outcome, boolean rich) {
         List<Finding> findings = outcome.findings();
         sb.append("### Review\n\n");
+        if (outcome.autoResolved() > 0) {
+            sb.append("✅ **").append(outcome.autoResolved())
+                    .append(" earlier comment(s) addressed by the new commits.**\n\n");
+        }
         if (outcome.reviewErrors() > 0 && findings.isEmpty() && outcome.nitpicks().isEmpty()) {
             sb.append("_The review could not be completed (").append(outcome.reviewErrors())
                     .append(" batch(es) failed). See the bot logs._\n\n");

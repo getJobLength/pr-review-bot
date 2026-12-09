@@ -47,6 +47,7 @@ public class ReviewEngine {
     private final ContextAssembler contextAssembler;
     private final ReviewPublisher publisher;
     private final ExecutorService executor;
+    private final AutoResolver autoResolver;
     private final ModelRouter router;
 
     public ReviewEngine(ReviewBotProperties properties, ReviewStrategies strategies,
@@ -58,6 +59,7 @@ public class ReviewEngine {
         this.contextAssembler = contextAssembler;
         this.publisher = publisher;
         this.executor = executor;
+        this.autoResolver = new AutoResolver(properties, strategies, executor);
         this.router = new ModelRouter(properties);
     }
 
@@ -114,10 +116,12 @@ public class ReviewEngine {
         List<FileDiff> allFiles = DiffParser.parse(host.getDiff(ref, pr));
         List<FileDiff> reviewFiles = allFiles;
         String scope = "all changes";
+        boolean incrementalReview = false;
         if (options.mode() != Mode.FULL && properties.review().incremental() && lastReviewed != null && !headReviewed) {
             Optional<List<FileDiff>> incremental = incrementalDiff(host, ref, lastReviewed, pr.sourceCommit());
             if (incremental.isPresent()) {
                 reviewFiles = incremental.get();
+                incrementalReview = true;
                 scope = "commits " + shortHash(lastReviewed) + ".." + shortHash(pr.sourceCommit()) + " (incremental)";
             }
         }
@@ -150,14 +154,14 @@ public class ReviewEngine {
         ReviewExecutor reviewer = strategies.reviewExecutor(guidelines, route.providers());
         try (UsageLedger ledger = UsageLedger.open()) {
             return review(host, pr, options, comments, guidelines, allFiles, filter, reviewable, ignored, scope, context,
-                    batches, reviewer, ledger, route.label());
+                    batches, reviewer, ledger, route.label(), incrementalReview);
         }
     }
 
     private ReviewOutcome review(PullRequestHost host, PullRequestInfo pr, Options options, List<HostComment> comments,
             RepoGuidelines guidelines, List<FileDiff> allFiles, PathFilter filter, List<FileDiff> reviewable, int ignored,
             String scope, ReviewContext context, List<FileBatcher.Batch> batches, ReviewExecutor reviewer,
-            UsageLedger ledger, String routeLabel) {
+            UsageLedger ledger, String routeLabel, boolean incrementalReview) {
 
         final List<FileDiff> summaryFiles = allFiles;
         CompletableFuture<PrSummary> summaryFuture = properties.summary().enabled()
@@ -202,12 +206,22 @@ public class ReviewEngine {
                 allFiles.stream().filter(f -> !filter.isIgnored(f.path()) && !f.binary()).toList());
         ReviewOutcome outcome = new ReviewOutcome(pr, summary, summaryError, selection.inline(), List.of(),
                 selection.dropped(), ignored, errors, properties.review().minSeverity(), reviewer.describe(), null,
-                selection.nitpicks(), selection.outsideDiff(), scope, reviewable.size(),
-                CostReport.of(ledger.entries(), properties.cost(), routeLabel));
+                selection.nitpicks(), selection.outsideDiff(), scope, reviewable.size());
 
         if (options.dryRun()) {
-            return outcome;
+            return outcome.withCost(CostReport.of(ledger.entries(), properties.cost(), routeLabel));
         }
+        if (incrementalReview) {
+            // Earlier comments on files the new commits touched: resolve the ones that are now fixed.
+            try {
+                outcome = outcome.withAutoResolved(autoResolver.run(host, new PrRef(pr.owner(), pr.repo(), pr.number()), pr,
+                        comments, reviewable));
+            } catch (RuntimeException e) {
+                log.warn("Auto-resolve failed for {}: {}", pr.key(), e.getMessage());
+            }
+        }
+        // After auto-resolve, so the cost includes its fix checks.
+        outcome = outcome.withCost(CostReport.of(ledger.entries(), properties.cost(), routeLabel));
         if (errors > 0 && errors == batches.size() && summary == null) {
             throw new IllegalStateException("Review of " + pr.key() + " failed completely; nothing posted");
         }

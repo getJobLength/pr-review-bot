@@ -83,7 +83,16 @@ public record ReviewBotProperties(
             @DefaultValue("true") boolean postInline,
             @DefaultValue("true") boolean skipDrafts,
             /* html-comment (<!-- ... -->) or link-reference ([//]: # (...)) for the hidden markers in bot comments. */
-            @DefaultValue("html-comment") String markerStyle) {}
+            @DefaultValue("html-comment") String markerStyle,
+            /* On incremental reviews, ask a model whether the bot's open comments on changed files are fixed, and resolve them. */
+            @DefaultValue("true") boolean autoResolve,
+            /* Providers for that check, tried in order; empty means the summary providers (usually a cheap model). */
+            List<String> resolveProviders) {
+
+        public Review {
+            resolveProviders = resolveProviders == null ? List.of() : List.copyOf(resolveProviders);
+        }
+    }
 
     /** How the PR summary comment is produced. */
     public record Summary(
