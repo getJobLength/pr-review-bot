@@ -186,35 +186,107 @@ public class GitHubHost implements PullRequestHost {
     /** Resolves the bot's unresolved review threads through the GraphQL API (REST has no endpoint for it). */
     @Override
     public int resolveBotComments(PrRef ref) {
-        ObjectNode query = mapper.createObjectNode();
-        query.put("query", """
-                query($owner: String!, $name: String!, $number: Int!) {
-                  repository(owner: $owner, name: $name) {
-                    pullRequest(number: $number) {
-                      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { body } } } }
-                    }
-                  }
-                }""");
-        query.putObject("variables").put("owner", ref.owner()).put("name", ref.repo()).put("number", ref.number());
-        JsonNode threads = graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads")
-                .path("nodes");
         int resolved = 0;
-        for (JsonNode thread : threads) {
+        for (JsonNode thread : reviewThreads(ref)) {
             String firstBody = thread.path("comments").path("nodes").path(0).path("body").asText("");
             if (thread.path("isResolved").asBoolean(true) || Markers.findingFingerprint(firstBody).isEmpty()) {
                 continue;
             }
-            ObjectNode mutation = mapper.createObjectNode();
-            mutation.put("query", "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }");
-            mutation.putObject("variables").put("id", thread.path("id").asText());
-            try {
-                graphql(ref, mutation);
+            if (resolveThreadId(ref, thread.path("id").asText())) {
                 resolved++;
-            } catch (RuntimeException e) {
-                log.warn("Resolving thread {} on {} failed: {}", thread.path("id").asText(), ref, e.getMessage());
             }
         }
         return resolved;
+    }
+
+    /**
+     * Thread ids by root comment id, filled by {@link #resolvedThreadRoots} so that resolving several threads in one
+     * run does not query all threads again for each one.
+     */
+    private final java.util.Map<PrRef, java.util.Map<Long, String>> threadIds = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<PrRef, java.util.Map<Long, String>> eldest) {
+                    return size() > 64; // a long-running server sees many PRs; only recent runs need their ids
+                }
+            });
+
+    @Override
+    public java.util.Set<Long> resolvedThreadRoots(PrRef ref) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        java.util.Map<Long, String> byRoot = new java.util.concurrent.ConcurrentHashMap<>();
+        for (JsonNode thread : reviewThreads(ref)) {
+            long root = thread.path("comments").path("nodes").path(0).path("databaseId").asLong();
+            if (thread.path("isResolved").asBoolean(false)) {
+                ids.add(root);
+            } else {
+                byRoot.put(root, thread.path("id").asText());
+            }
+        }
+        threadIds.put(ref, byRoot);
+        return ids;
+    }
+
+    @Override
+    public boolean resolveThread(PrRef ref, HostComment root) {
+        String id = threadIds.getOrDefault(ref, java.util.Map.of()).get(root.id());
+        if (id != null) {
+            return resolveThreadId(ref, id);
+        }
+        for (JsonNode thread : reviewThreads(ref)) {
+            if (thread.path("comments").path("nodes").path(0).path("databaseId").asLong() == root.id()) {
+                return thread.path("isResolved").asBoolean(false) || resolveThreadId(ref, thread.path("id").asText());
+            }
+        }
+        return false;
+    }
+
+    /** All review threads of the pull request, following GraphQL paging. */
+    private List<JsonNode> reviewThreads(PrRef ref) {
+        List<JsonNode> threads = new ArrayList<>();
+        String after = null;
+        for (int page = 0; page < 50; page++) {
+            ObjectNode query = mapper.createObjectNode();
+            query.put("query", """
+                    query($owner: String!, $name: String!, $number: Int!, $after: String) {
+                      repository(owner: $owner, name: $name) {
+                        pullRequest(number: $number) {
+                          reviewThreads(first: 100, after: $after) {
+                            nodes { id isResolved comments(first: 1) { nodes { databaseId body } } }
+                            pageInfo { hasNextPage endCursor }
+                          }
+                        }
+                      }
+                    }""");
+            ObjectNode variables = query.putObject("variables").put("owner", ref.owner()).put("name", ref.repo())
+                    .put("number", ref.number());
+            if (after == null) {
+                variables.putNull("after");
+            } else {
+                variables.put("after", after);
+            }
+            JsonNode connection = graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads");
+            connection.path("nodes").forEach(threads::add);
+            JsonNode pageInfo = connection.path("pageInfo");
+            if (!pageInfo.path("hasNextPage").asBoolean(false)) {
+                break;
+            }
+            after = pageInfo.path("endCursor").asText();
+        }
+        return threads;
+    }
+
+    private boolean resolveThreadId(PrRef ref, String threadId) {
+        ObjectNode mutation = mapper.createObjectNode();
+        mutation.put("query", "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }");
+        mutation.putObject("variables").put("id", threadId);
+        try {
+            graphql(ref, mutation);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Resolving thread {} on {} failed: {}", threadId, ref, e.getMessage());
+            return false;
+        }
     }
 
     private JsonNode graphql(PrRef ref, ObjectNode body) {

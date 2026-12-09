@@ -118,6 +118,19 @@ public class FakeHost implements PullRequestHost {
         return resolved;
     }
 
+    /** Root comment ids of threads resolved through {@link #resolveThread} (or marked resolved by a person). */
+    public final java.util.Set<Long> resolvedThreads = new java.util.LinkedHashSet<>();
+
+    @Override
+    public java.util.Set<Long> resolvedThreadRoots(PrRef ref) {
+        return java.util.Set.copyOf(resolvedThreads);
+    }
+
+    @Override
+    public boolean resolveThread(PrRef ref, HostComment root) {
+        return resolvedThreads.add(root.id());
+    }
+
     @Override
     public boolean supportsRichMarkdown() {
         return rich;

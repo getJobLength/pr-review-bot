@@ -40,6 +40,15 @@ public final class Markers {
         return wrap("reviewbot:paused");
     }
 
+    /** Marks the bot's reply that closes one of its comments because the code was fixed. */
+    public String resolved() {
+        return wrap("reviewbot:resolved");
+    }
+
+    public static boolean isResolvedReply(String raw) {
+        return raw != null && raw.contains("reviewbot:resolved");
+    }
+
     /** Marks a chat reply or command acknowledgement, so the bot never answers itself. */
     public String reply() {
         return wrap("reviewbot:reply");

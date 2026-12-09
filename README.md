@@ -221,6 +221,8 @@ Summaries and findings have separate provider settings. A cheap fast model can w
 | `review.max-nitpicks` | `30` | Cap on nitpicks listed in the summary |
 | `review.profile` | `chill` | `chill`: clear problems only; `assertive`: also naming, tests, docs and style (repos can override) |
 | `review.incremental` | `true` | After the first review, review only the commits pushed since the last review |
+| `review.auto-resolve` | `true` | On incremental reviews, ask a model whether the bot's open comments on changed files are fixed; if so, reply "✅ Addressed in &lt;commit&gt;" and resolve the thread. In GitHub Actions the default `GITHUB_TOKEN` is refused when resolving threads ("Resource not accessible by integration"), so there the bot only replies |
+| `review.resolve-providers` | summary providers | Providers for that check (a cheap model is enough) |
 | `review.mention` | `@reviewbot` | How people address the bot in comments |
 | `summary.update-description` | `true` | Write the "Summary by AI review" section into the PR description |
 | `summary.sequence-diagrams` | `true` | Ask for a Mermaid sequence diagram (rendered on GitHub only) |
