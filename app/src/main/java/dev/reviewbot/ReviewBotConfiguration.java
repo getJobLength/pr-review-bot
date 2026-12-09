@@ -136,7 +136,17 @@ public class ReviewBotConfiguration {
     public ReviewEngine reviewEngine(ReviewBotProperties properties, ReviewStrategies strategies,
             RepoGuidelinesLoader guidelinesLoader, ContextAssembler contextAssembler, ReviewPublisher publisher,
             ExecutorService reviewExecutor) {
-        return new ReviewEngine(properties, strategies, guidelinesLoader, contextAssembler, publisher, reviewExecutor);
+        ReviewEngine engine = new ReviewEngine(properties, strategies, guidelinesLoader, contextAssembler, publisher,
+                reviewExecutor);
+        ReviewBotProperties.Analysis analysis = properties.analysis();
+        if (analysis.enabled() && !analysis.reports().isEmpty()) {
+            String root = analysis.root().isBlank()
+                    ? java.util.Objects.requireNonNullElse(System.getenv("GITHUB_WORKSPACE"), ".") : analysis.root();
+            engine.setStaticAnalysis(new dev.reviewbot.analysis.StaticAnalysisStage(
+                    List.of(new dev.reviewbot.analysis.ReportFileAnalyzer(java.nio.file.Path.of(root), analysis.reports())),
+                    analysis.maxFindings()));
+        }
+        return engine;
     }
 
     @Bean

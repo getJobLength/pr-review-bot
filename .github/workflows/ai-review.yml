@@ -67,6 +67,13 @@ jobs:
         if: steps.key.outputs.present == 'true'
         run: ./mvnw -B -q package -DskipTests
 
+      # Optional static analysis: run your analyzers before the review and list their reports in
+      # REVIEWBOT_ANALYSIS_REPORTS below. Only on pull_request events, where the checkout is the PR's own commit.
+      # - name: Static analysis
+      #   if: steps.key.outputs.present == 'true' && github.event_name == 'pull_request'
+      #   continue-on-error: true
+      #   run: ./mvnw -B -q checkstyle:check pmd:check spotbugs:check -Dcheckstyle.failOnViolation=false -Dpmd.failOnViolation=false -Dspotbugs.failOnError=false
+
       - name: Review
         if: steps.key.outputs.present == 'true'
         env:
@@ -79,6 +86,7 @@ jobs:
           REVIEWBOT_REVIEW_PROVIDERS: claude-opus
           ANTHROPIC_REVIEW_MODEL: claude-opus-5-5
           REVIEWBOT_SUMMARY_STRATEGY: single
+          # REVIEWBOT_ANALYSIS_REPORTS: '**/target/checkstyle-result.xml,**/target/pmd.xml,**/target/spotbugsXml.xml,**/*.sarif'
           REVIEWBOT_SUMMARY_PROVIDERS: claude-haiku
           ANTHROPIC_SUMMARY_MODEL: claude-haiku-5-5
         run: java -jar app/target/pr-review-bot.jar github-event

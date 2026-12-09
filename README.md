@@ -298,7 +298,43 @@ Comment on the pull request (or in a review thread) mentioning the bot:
 | `@reviewbot ignore` in the PR description | No automatic reviews for this PR |
 | `@reviewbot summary` in the PR description | Marks where the summary section goes (otherwise it is appended) |
 
-Quoted text and code in a comment are not treated as commands. The bot's own comments carry hidden markers, so it never
+Quoted text and code in a comment are not treated as commands.
+
+### Static analysis
+
+The bot can combine the model's review with the results of Checkstyle, PMD, SpotBugs or any tool that writes SARIF
+(Semgrep, CodeQL, ESLint, detekt, ...). It does not run the tools itself: run them in your build before the review and
+point the bot at the reports.
+
+- Results are matched to the files of the diff (absolute paths, workspace paths and source-root paths all work) and kept
+  only on lines the pull request adds or changes.
+- They are given to the model as context for the files they belong to, so it can build on them instead of repeating them.
+- Results the model did not already report (same file and category, within 2 lines) are posted as findings, labelled
+  with the tool and rule, up to `max-findings`. Results below `min-severity` only reach the model.
+- "Review details" in the summary says how many results each tool had and what happened to them.
+
+| `reviewbot.analysis.*` | Default | |
+|---|---|---|
+| `reports` | empty (off) | Comma-separated globs relative to `root`, for example `**/target/checkstyle-result.xml,**/target/pmd.xml,**/target/spotbugsXml.xml,**/*.sarif` (`REVIEWBOT_ANALYSIS_REPORTS`) |
+| `root` | `GITHUB_WORKSPACE`, else the working directory | Where to look (`REVIEWBOT_ANALYSIS_ROOT`) |
+| `min-severity` | `minor` | Lowest severity posted |
+| `max-findings` | `20` | Most tool results posted per review |
+| `enabled` | `true` | |
+
+Severities: Checkstyle errors are minor and warnings nits; PMD priority 1-2 is major, 3 minor, 4-5 nit; SpotBugs
+priority 1 is major, 2 minor, 3 nit; SARIF `error` is major, `warning` minor, `note` nit. A repository can tune this in
+`.reviewbot.yml`:
+
+```yaml
+static_analysis:
+  enabled: true
+  min_severity: major
+  ignore_rules: [MagicNumber, "PMD:LongVariable"]   # rule, or tool:rule
+```
+
+The GitHub Actions workflow has a commented-out step for this. Run analyzers only on `pull_request` events: comment
+events check out the default branch, so their reports would describe other code. Reports from a pull request's own
+code are untrusted input; the parser disables XML entities and DTDs and skips files over 20 MB. The bot's own comments carry hidden markers, so it never
 answers itself.
 
 ---

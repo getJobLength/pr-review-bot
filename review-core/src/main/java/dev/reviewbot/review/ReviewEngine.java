@@ -1,5 +1,7 @@
 package dev.reviewbot.review;
 
+import dev.reviewbot.analysis.StaticAnalysisRules;
+import dev.reviewbot.analysis.StaticAnalysisStage;
 import dev.reviewbot.config.ReviewBotProperties;
 import dev.reviewbot.context.ContextAssembler;
 import dev.reviewbot.context.RepoGuidelines;
@@ -49,6 +51,7 @@ public class ReviewEngine {
     private final ExecutorService executor;
     private final AutoResolver autoResolver;
     private final ModelRouter router;
+    private StaticAnalysisStage staticAnalysis = new StaticAnalysisStage(List.of(), 0);
 
     public ReviewEngine(ReviewBotProperties properties, ReviewStrategies strategies,
             RepoGuidelinesLoader guidelinesLoader, ContextAssembler contextAssembler, ReviewPublisher publisher,
@@ -61,6 +64,11 @@ public class ReviewEngine {
         this.executor = executor;
         this.autoResolver = new AutoResolver(properties, strategies, executor);
         this.router = new ModelRouter(properties);
+    }
+
+    /** Adds static analysis results (from report files or other analyzers) to reviews. */
+    public void setStaticAnalysis(StaticAnalysisStage stage) {
+        this.staticAnalysis = stage;
     }
 
     /**
@@ -172,13 +180,18 @@ public class ReviewEngine {
                 ? CompletableFuture.supplyAsync(UsageLedger.propagate(() -> summarize(pr, summaryFiles, filter)), executor)
                 : CompletableFuture.completedFuture(null);
 
+        StaticAnalysisStage.Run analysis = staticAnalysis.isEmpty() ? StaticAnalysisStage.Run.EMPTY
+                : staticAnalysis.run(context, reviewable, StaticAnalysisRules.load(host, pr,
+                        properties.context().guidelineFiles(), StaticAnalysisRules.defaults(
+                                Severity.valueOf(properties.analysis().minSeverity().strip().toUpperCase(java.util.Locale.ROOT)))));
         String system = PromptBuilder.reviewSystem(guidelines, properties.review().profile());
         List<CompletableFuture<List<Finding>>> batchFutures = new ArrayList<>();
         for (int i = 0; i < batches.size(); i++) {
             FileBatcher.Batch batch = batches.get(i);
             int index = i + 1;
             batchFutures.add(CompletableFuture.supplyAsync(UsageLedger.propagate(() -> {
-                String extra = contextAssembler.assemble(context, batch.files());
+                String extra = contextAssembler.assemble(context, batch.files())
+                        + analysis.contextFor(batch.files());
                 String pathRules = guidelines.instructionsFor(batch.files().stream().map(FileDiff::path).toList());
                 String user = PromptBuilder.reviewUser(pr, batch.renderedDiff(), extra, index, batches.size(), reviewable,
                         pathRules);
@@ -197,6 +210,10 @@ public class ReviewEngine {
             }
         }
 
+        // Tool results the model did not report itself become findings, attributed to the tool.
+        StaticAnalysisStage.Merged analyzed = analysis.merge(raw);
+        raw.addAll(analyzed.findings());
+
         PrSummary summary = null;
         String summaryError = null;
         try {
@@ -212,6 +229,7 @@ public class ReviewEngine {
                 selection.dropped(), ignored, errors, properties.review().minSeverity(), reviewer.describe(), null,
                 selection.nitpicks(), selection.outsideDiff(), scope, reviewable.size());
 
+        outcome = outcome.withAnalysis(analyzed.report());
         if (options.dryRun()) {
             return outcome.withCost(CostReport.of(ledger.entries(), properties.cost(), routeLabel));
         }
