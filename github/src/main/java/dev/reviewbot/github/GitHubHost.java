@@ -203,7 +203,13 @@ public class GitHubHost implements PullRequestHost {
      * Thread ids by root comment id, filled by {@link #resolvedThreadRoots} so that resolving several threads in one
      * run does not query all threads again for each one.
      */
-    private final java.util.Map<PrRef, java.util.Map<Long, String>> threadIds = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<PrRef, java.util.Map<Long, String>> threadIds = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<PrRef, java.util.Map<Long, String>> eldest) {
+                    return size() > 64; // a long-running server sees many PRs; only recent runs need their ids
+                }
+            });
 
     @Override
     public java.util.Set<Long> resolvedThreadRoots(PrRef ref) {

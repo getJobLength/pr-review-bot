@@ -233,7 +233,7 @@ class ConversationalReviewTest {
         assertThat(host.resolvedThreads).containsExactly(sqlComment.id());
         assertThat(host.replies).anySatisfy(r -> assertThat(r)
                 .startsWith("✅ Addressed in `c2`: The query now uses a bound parameter.").contains("reviewbot:resolved"));
-        assertThat(host.summaryBody()).contains("Resolved 1 earlier comment(s) that the new commits fixed.");
+        assertThat(host.summaryBody()).contains("1 earlier comment(s) addressed by the new commits.");
 
         // Already resolved: not checked again on the next push.
         host.push("c3");
@@ -260,7 +260,7 @@ class ConversationalReviewTest {
         assertThat(run(Mode.AUTO).autoResolved()).isZero();
         assertThat(resolvePrompts).hasSize(1);
         assertThat(host.resolvedThreads).isEmpty();
-        assertThat(host.summaryBody()).doesNotContain("Resolved");
+        assertThat(host.summaryBody()).doesNotContain("addressed by the new commits");
     }
 
     @Test

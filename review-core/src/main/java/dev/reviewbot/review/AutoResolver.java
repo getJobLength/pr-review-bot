@@ -83,7 +83,7 @@ public class AutoResolver {
                 log.warn("Fix check failed on {}: {}", ref, e.getMessage());
             }
         }
-        log.info("{}: checked {} earlier comment(s), {} fixed and resolved", pr.key(), open.size(), resolved);
+        log.info("{}: checked {} earlier comment(s), {} addressed", pr.key(), open.size(), resolved);
         return resolved;
     }
 
@@ -103,7 +103,7 @@ public class AutoResolver {
         host.replyToComment(ref, comment, "✅ Addressed in `" + commit + "`"
                 + (explanation.isEmpty() ? "." : ": " + explanation) + markers.resolved());
         if (!host.resolveThread(ref, comment)) {
-            log.debug("{} cannot resolve threads; replied only", host.platform());
+            log.info("Could not resolve the thread of comment {} on {}; replied only", comment.id(), ref);
         }
         return true;
     }

@@ -12,7 +12,7 @@ import java.util.List;
  * @param notPostedInline actionable findings the host refused as inline comments
  * @param scope           what was reviewed, for example "all changes" or "commits abc123..def456"
  * @param filesReviewed   number of files sent to the reviewers
- * @param autoResolved    earlier bot comments that newer commits fixed and that were resolved in this run
+ * @param autoResolved    earlier bot comments that newer commits fixed (replied to, and resolved where the host allows) in this run
  */
 public record ReviewOutcome(
         PullRequestInfo pr,

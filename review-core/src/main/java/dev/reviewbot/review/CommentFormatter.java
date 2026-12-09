@@ -153,8 +153,8 @@ public class CommentFormatter {
         List<Finding> findings = outcome.findings();
         sb.append("### Review\n\n");
         if (outcome.autoResolved() > 0) {
-            sb.append("✅ **Resolved ").append(outcome.autoResolved())
-                    .append(" earlier comment(s) that the new commits fixed.**\n\n");
+            sb.append("✅ **").append(outcome.autoResolved())
+                    .append(" earlier comment(s) addressed by the new commits.**\n\n");
         }
         if (outcome.reviewErrors() > 0 && findings.isEmpty() && outcome.nitpicks().isEmpty()) {
             sb.append("_The review could not be completed (").append(outcome.reviewErrors())
