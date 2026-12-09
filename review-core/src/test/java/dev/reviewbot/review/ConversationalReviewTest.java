@@ -244,6 +244,9 @@ class ConversationalReviewTest {
         host.pr = withDescriptionAndTitle("Please @reviewbot ignore this one", "Use SQL");
         assertThat(run(Mode.AUTO).skippedReason()).contains("@reviewbot ignore");
         assertThat(run(Mode.REVIEW).isSkipped()).isFalse();
+        host.pr = withDescriptionAndTitle("Adds `@reviewbot ignore` support\n> @reviewbot ignore", "Docs");
+        host.push("c9");
+        assertThat(run(Mode.AUTO).isSkipped()).isFalse();
 
         setUp();
         host.files.put(DST + ":.reviewbot.yml", """

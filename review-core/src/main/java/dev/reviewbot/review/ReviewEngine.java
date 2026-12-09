@@ -206,7 +206,9 @@ public class ReviewEngine {
     }
 
     private boolean ignoredByDescription(PullRequestInfo pr) {
-        String description = CommentFormatter.withoutDescriptionSection(pr.description()).toLowerCase(Locale.ROOT);
+        // Quoted text and code (for example a PR that documents the "@reviewbot ignore" feature) do not count.
+        String description = BotCommand.visibleText(CommentFormatter.withoutDescriptionSection(pr.description()))
+                .toLowerCase(Locale.ROOT);
         return description.contains(properties.review().mention().toLowerCase(Locale.ROOT) + " ignore");
     }
 
