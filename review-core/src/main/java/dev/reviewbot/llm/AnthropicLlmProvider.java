@@ -88,7 +88,12 @@ public class AnthropicLlmProvider implements LlmProvider {
         }
         for (ContentBlock block : message.content()) {
             if (block.toolUse().isPresent()) {
-                return block.toolUse().get()._input().convert(JsonNode.class);
+                JsonNode input = block.toolUse().get()._input().convert(JsonNode.class);
+                if (input != null && input.toString().contains("<parameter name=")) {
+                    // Seen in practice: the model wrote the remaining tool parameters as markup inside one string.
+                    throw new LlmException(name, 0, true, "malformed tool call (parameters embedded in a string value)", null);
+                }
+                return input;
             }
         }
         // The model answered in text instead of calling the tool; accept a JSON text answer as a last resort.

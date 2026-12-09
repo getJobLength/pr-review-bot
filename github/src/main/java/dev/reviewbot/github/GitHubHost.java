@@ -361,9 +361,9 @@ public class GitHubHost implements PullRequestHost {
             if (outcome.findings().stream().anyMatch(f -> f.severity().atLeast(threshold))) {
                 return "failure";
             }
-            return "success";
+            return outcome.reviewErrors() > 0 ? "neutral" : "success";
         }
-        return outcome.findings().isEmpty() ? "success" : "neutral";
+        return outcome.findings().isEmpty() && outcome.reviewErrors() == 0 ? "success" : "neutral";
     }
 
     // ---------------------------------------------------------------- plumbing

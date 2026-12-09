@@ -210,6 +210,9 @@ class GitHubHostTest {
         GitHubHost lenient = host(Map.of());
         assertThat(lenient.conclusion(outcome)).isEqualTo("neutral");
         assertThat(lenient.conclusion(ReviewOutcome.skipped(PR, "x"))).isEqualTo("success");
+        ReviewOutcome incomplete = new ReviewOutcome(PR, null, null, List.of(finding(8, Severity.MINOR)), List.of(), 0, 0, 1,
+                Severity.MINOR, "fake", null);
+        assertThat(host(Map.of("reviewbot.github.check-run-fail-on", "critical")).conclusion(incomplete)).isEqualTo("neutral");
         host(Map.of("reviewbot.github.check-run", "false")).publishStatus(REF, PR, outcome); // no request
         server.verify();
     }

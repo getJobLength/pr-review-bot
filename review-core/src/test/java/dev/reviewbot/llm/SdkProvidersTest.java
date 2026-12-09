@@ -82,6 +82,21 @@ class SdkProvidersTest {
     }
 
     @Test
+    void anthropicRejectsToolInputWithEmbeddedParameterMarkup() {
+        responses.add(new Canned(200, """
+                {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
+                 "content":[{"type":"tool_use","id":"toolu_1","name":"submit_pr_summary",
+                   "input":{"overview":"Text.</overview>\\n<parameter name=\\"walkthrough\\">[]"}}],
+                 "stop_reason":"tool_use","stop_sequence":null,
+                 "usage":{"input_tokens":10,"output_tokens":20}}
+                """));
+        LlmProvider p = LlmProviderFactory.sdk().create("claude", provider("anthropic", baseUrl(), null));
+        assertThatThrownBy(() -> p.completeJson("s", "u", ReviewSchemas.SUMMARY))
+                .isInstanceOfSatisfying(LlmException.class, e -> assertThat(e.retryable()).isTrue())
+                .hasMessageContaining("malformed tool call");
+    }
+
+    @Test
     void anthropicAsksForASingleToolCallAndReturnsItsInput() {
         responses.add(new Canned(200, """
                 {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
