@@ -183,7 +183,7 @@ public class ReviewEngine {
         StaticAnalysisStage.Run analysis = staticAnalysis.isEmpty() ? StaticAnalysisStage.Run.EMPTY
                 : staticAnalysis.run(context, reviewable, StaticAnalysisRules.load(host, pr,
                         properties.context().guidelineFiles(), StaticAnalysisRules.defaults(
-                                Severity.valueOf(properties.analysis().minSeverity().strip().toUpperCase(java.util.Locale.ROOT)))));
+                                Severity.parse(properties.analysis().minSeverity()))));
         String system = PromptBuilder.reviewSystem(guidelines, properties.review().profile());
         List<CompletableFuture<List<Finding>>> batchFutures = new ArrayList<>();
         for (int i = 0; i < batches.size(); i++) {
