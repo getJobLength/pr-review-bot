@@ -90,7 +90,8 @@ public class AutoResolver {
     private boolean check(PullRequestHost host, PrRef ref, PullRequestInfo pr, LlmProvider provider, HostComment comment,
             FileDiff change) {
         String content = host.getFileContent(ref, pr.sourceCommit(), comment.inlinePath()).orElse(null);
-        if (content == null) {
+        if (content == null || content.isBlank() || comment.inlineLine() == null) {
+            // Without a current line (outdated comment) or code, the model cannot judge it: leave the thread open.
             return false;
         }
         JsonNode answer = provider.completeJson(system(), user(comment, content, change), ReviewSchemas.RESOLVED);
@@ -119,7 +120,8 @@ public class AutoResolver {
 
     static String user(HostComment comment, String content, FileDiff change) {
         String[] lines = content.split("\n");
-        int line = comment.inlineLine() == null ? 1 : comment.inlineLine();
+        // The comment's line was set when it was posted; the file may have shrunk since, so keep it in range.
+        int line = Math.clamp(comment.inlineLine() == null ? 1 : comment.inlineLine(), 1, Math.max(1, lines.length));
         int from = Math.max(1, line - CONTEXT_LINES);
         int to = Math.min(lines.length, line + CONTEXT_LINES);
         StringBuilder code = new StringBuilder();

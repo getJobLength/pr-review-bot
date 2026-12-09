@@ -199,19 +199,34 @@ public class GitHubHost implements PullRequestHost {
         return resolved;
     }
 
+    /**
+     * Thread ids by root comment id, filled by {@link #resolvedThreadRoots} so that resolving several threads in one
+     * run does not query all threads again for each one.
+     */
+    private final java.util.Map<PrRef, java.util.Map<Long, String>> threadIds = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public java.util.Set<Long> resolvedThreadRoots(PrRef ref) {
         java.util.Set<Long> ids = new java.util.HashSet<>();
+        java.util.Map<Long, String> byRoot = new java.util.concurrent.ConcurrentHashMap<>();
         for (JsonNode thread : reviewThreads(ref)) {
+            long root = thread.path("comments").path("nodes").path(0).path("databaseId").asLong();
             if (thread.path("isResolved").asBoolean(false)) {
-                ids.add(thread.path("comments").path("nodes").path(0).path("databaseId").asLong());
+                ids.add(root);
+            } else {
+                byRoot.put(root, thread.path("id").asText());
             }
         }
+        threadIds.put(ref, byRoot);
         return ids;
     }
 
     @Override
     public boolean resolveThread(PrRef ref, HostComment root) {
+        String id = threadIds.getOrDefault(ref, java.util.Map.of()).get(root.id());
+        if (id != null) {
+            return resolveThreadId(ref, id);
+        }
         for (JsonNode thread : reviewThreads(ref)) {
             if (thread.path("comments").path("nodes").path(0).path("databaseId").asLong() == root.id()) {
                 return thread.path("isResolved").asBoolean(false) || resolveThreadId(ref, thread.path("id").asText());
@@ -220,18 +235,39 @@ public class GitHubHost implements PullRequestHost {
         return false;
     }
 
-    private JsonNode reviewThreads(PrRef ref) {
-        ObjectNode query = mapper.createObjectNode();
-        query.put("query", """
-                query($owner: String!, $name: String!, $number: Int!) {
-                  repository(owner: $owner, name: $name) {
-                    pullRequest(number: $number) {
-                      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId body } } } }
-                    }
-                  }
-                }""");
-        query.putObject("variables").put("owner", ref.owner()).put("name", ref.repo()).put("number", ref.number());
-        return graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads").path("nodes");
+    /** All review threads of the pull request, following GraphQL paging. */
+    private List<JsonNode> reviewThreads(PrRef ref) {
+        List<JsonNode> threads = new ArrayList<>();
+        String after = null;
+        for (int page = 0; page < 50; page++) {
+            ObjectNode query = mapper.createObjectNode();
+            query.put("query", """
+                    query($owner: String!, $name: String!, $number: Int!, $after: String) {
+                      repository(owner: $owner, name: $name) {
+                        pullRequest(number: $number) {
+                          reviewThreads(first: 100, after: $after) {
+                            nodes { id isResolved comments(first: 1) { nodes { databaseId body } } }
+                            pageInfo { hasNextPage endCursor }
+                          }
+                        }
+                      }
+                    }""");
+            ObjectNode variables = query.putObject("variables").put("owner", ref.owner()).put("name", ref.repo())
+                    .put("number", ref.number());
+            if (after == null) {
+                variables.putNull("after");
+            } else {
+                variables.put("after", after);
+            }
+            JsonNode connection = graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads");
+            connection.path("nodes").forEach(threads::add);
+            JsonNode pageInfo = connection.path("pageInfo");
+            if (!pageInfo.path("hasNextPage").asBoolean(false)) {
+                break;
+            }
+            after = pageInfo.path("endCursor").asText();
+        }
+        return threads;
     }
 
     private boolean resolveThreadId(PrRef ref, String threadId) {

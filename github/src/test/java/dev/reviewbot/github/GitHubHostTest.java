@@ -303,15 +303,21 @@ class GitHubHostTest {
 
     @Test
     void findsResolvedThreadsAndResolvesOneByItsRootComment() {
-        String threads = """
+        String page1 = """
                 {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
-                  {"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":41,"body":"a"}]}},
-                  {"id":"T2","isResolved":true,"comments":{"nodes":[{"databaseId":42,"body":"b"}]}}]}}}}}
+                  {"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":41,"body":"a"}]}}],
+                  "pageInfo":{"hasNextPage":true,"endCursor":"C1"}}}}}}
                 """;
-        server.expect(once(), requestTo("https://ghe.example.com/api/graphql"))
-                .andRespond(withSuccess(threads, MediaType.APPLICATION_JSON));
-        server.expect(once(), requestTo("https://ghe.example.com/api/graphql"))
-                .andRespond(withSuccess(threads, MediaType.APPLICATION_JSON));
+        String page2 = """
+                {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+                  {"id":"T2","isResolved":true,"comments":{"nodes":[{"databaseId":42,"body":"b"}]}}],
+                  "pageInfo":{"hasNextPage":false,"endCursor":"C2"}}}}}}
+                """;
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql")).andExpect(capture())
+                .andRespond(withSuccess(page1, MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql")).andExpect(capture())
+                .andRespond(withSuccess(page2, MediaType.APPLICATION_JSON));
+        // resolveThread uses the thread ids from the query above: only the mutation is sent.
         server.expect(once(), requestTo("https://ghe.example.com/api/graphql")).andExpect(capture())
                 .andRespond(withSuccess("{\"data\":{}}", MediaType.APPLICATION_JSON));
         GitHubHost host = host(Map.of());
@@ -319,6 +325,7 @@ class GitHubHostTest {
         assertThat(host.resolvedThreadRoots(REF)).containsExactly(42L);
         assertThat(host.resolveThread(REF, new HostComment(41, "a", "src/App.java", 3, false))).isTrue();
         server.verify();
+        assertThat(bodies.get(1).path("variables").path("after").asText()).isEqualTo("C1");
         assertThat(bodies.getLast().path("variables").path("id").asText()).isEqualTo("T1");
     }
 
