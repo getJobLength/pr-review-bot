@@ -82,7 +82,36 @@ class SdkProvidersTest {
     }
 
     @Test
-    void anthropicForcesASingleToolCallAndReturnsItsInput() {
+    void anthropicRejectsToolInputWithEmbeddedParameterMarkup() {
+        responses.add(new Canned(200, """
+                {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
+                 "content":[{"type":"tool_use","id":"toolu_1","name":"submit_pr_summary",
+                   "input":{"overview":"Text.</overview>\\n<parameter name=\\"walkthrough\\">[]"}}],
+                 "stop_reason":"tool_use","stop_sequence":null,
+                 "usage":{"input_tokens":10,"output_tokens":20}}
+                """));
+        LlmProvider p = LlmProviderFactory.sdk().create("claude", provider("anthropic", baseUrl(), null));
+        assertThatThrownBy(() -> p.completeJson("s", "u", ReviewSchemas.SUMMARY))
+                .isInstanceOfSatisfying(LlmException.class, e -> assertThat(e.retryable()).isTrue())
+                .hasMessageContaining("malformed tool call");
+    }
+
+    @Test
+    void quotingParameterMarkupInAFindingIsNotAMalformedCall() throws Exception {
+        ObjectMapper m = new ObjectMapper();
+        JsonNode finding = m.readTree("""
+                {"findings":[{"path":"A.java","line":3,"severity":"minor","category":"bug","title":"t",
+                  "body":"The check looks for <parameter name=\\"walkthrough\\"> in the input.","suggestion":null}]}
+                """);
+        assertThat(AnthropicLlmProvider.embeddedParameter(finding, ReviewSchemas.FINDINGS.schema())).isNull();
+        JsonNode mangled = m.readTree("""
+                {"overview":"Text.</overview>\\n<parameter name=\\"walkthrough\\">[]"}
+                """);
+        assertThat(AnthropicLlmProvider.embeddedParameter(mangled, ReviewSchemas.SUMMARY.schema())).isEqualTo("walkthrough");
+    }
+
+    @Test
+    void anthropicAsksForASingleToolCallAndReturnsItsInput() {
         responses.add(new Canned(200, """
                 {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
                  "content":[{"type":"tool_use","id":"toolu_1","name":"submit_review_findings",
@@ -104,10 +133,11 @@ class SdkProvidersTest {
         JsonNode body = req.body();
         assertThat(body.path("model").asText()).isEqualTo("test-model");
         assertThat(body.path("max_tokens").asInt()).isEqualTo(1234);
-        assertThat(body.path("system").asText()).isEqualTo("system prompt");
+        assertThat(body.path("system").asText()).startsWith("system prompt");
         assertThat(body.path("messages").get(0).path("content").asText()).isEqualTo("user prompt");
-        assertThat(body.path("tool_choice").path("type").asText()).isEqualTo("tool");
-        assertThat(body.path("tool_choice").path("name").asText()).isEqualTo("submit_review_findings");
+        assertThat(body.path("tool_choice").path("type").asText()).isEqualTo("auto");
+        assertThat(body.path("tool_choice").path("disable_parallel_tool_use").asBoolean()).isTrue();
+        assertThat(body.path("system").toString()).contains("calling the `submit_review_findings` tool");
         JsonNode tool = body.path("tools").get(0);
         assertThat(tool.path("name").asText()).isEqualTo("submit_review_findings");
         assertThat(tool.path("input_schema").path("type").asText()).isEqualTo("object");

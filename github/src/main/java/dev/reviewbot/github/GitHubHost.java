@@ -332,12 +332,19 @@ public class GitHubHost implements PullRequestHost {
         body.put("conclusion", conclusion(outcome));
         ObjectNode output = body.putObject("output");
         long critical = outcome.findings().stream().filter(f -> f.severity() == Severity.CRITICAL).count();
-        output.put("title", outcome.findings().isEmpty() ? "No issues found"
-                : outcome.findings().size() + " finding(s)" + (critical > 0 ? ", " + critical + " critical" : ""));
+        String findingsTitle = outcome.findings().isEmpty() ? "No issues found"
+                : outcome.findings().size() + " finding(s)" + (critical > 0 ? ", " + critical + " critical" : "");
+        output.put("title", outcome.reviewErrors() > 0
+                ? "Review incomplete: " + outcome.reviewErrors() + " batch(es) failed"
+                        + (outcome.findings().isEmpty() ? "" : "; " + findingsTitle)
+                : findingsTitle);
         StringBuilder summary = new StringBuilder();
         for (Finding f : outcome.findings()) {
             summary.append("- ").append(f.severity().emoji()).append(" `").append(f.path()).append(':').append(f.line())
                     .append("` ").append(f.title()).append('\n');
+        }
+        if (outcome.reviewErrors() > 0) {
+            summary.append("Some files could not be reviewed because the model call failed; see the workflow or server logs.\n");
         }
         if (summary.isEmpty()) {
             summary.append("The AI review found no issues at or above ").append(outcome.minSeverity().label()).append(" severity.");
@@ -347,15 +354,18 @@ public class GitHubHost implements PullRequestHost {
     }
 
     String conclusion(ReviewOutcome outcome) {
+        if (outcome.reviewErrors() > 0 && outcome.findings().isEmpty()) {
+            return "neutral";
+        }
         String failOn = properties.checkRunFailOn() == null ? "none" : properties.checkRunFailOn().toLowerCase(Locale.ROOT);
         if (!failOn.equals("none")) {
             Severity threshold = Severity.parse(failOn);
             if (outcome.findings().stream().anyMatch(f -> f.severity().atLeast(threshold))) {
                 return "failure";
             }
-            return "success";
+            return outcome.reviewErrors() > 0 ? "neutral" : "success";
         }
-        return outcome.findings().isEmpty() ? "success" : "neutral";
+        return outcome.findings().isEmpty() && outcome.reviewErrors() == 0 ? "success" : "neutral";
     }
 
     // ---------------------------------------------------------------- plumbing

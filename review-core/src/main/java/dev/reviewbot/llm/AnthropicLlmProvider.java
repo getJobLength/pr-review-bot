@@ -12,7 +12,7 @@ import com.anthropic.models.messages.Message;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.Tool;
-import com.anthropic.models.messages.ToolChoiceTool;
+import com.anthropic.models.messages.ToolChoiceAuto;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.reviewbot.config.ReviewBotProperties;
 import java.util.ArrayList;
@@ -22,7 +22,9 @@ import java.util.Map;
 
 /**
  * Anthropic Messages API. Structured output is obtained by offering one tool whose input schema is the requested
- * schema and forcing the model to call it ({@code tool_choice: {type: "tool"}}); the tool input is the answer.
+ * schema and telling the model to call it; the tool input is the answer. The tool choice stays {@code auto} because
+ * current models (Opus 5.5, Sonnet 5.5, Fable 5.1+) reject a forced {@code tool_choice} with HTTP 400. A JSON text
+ * answer is accepted as a fallback.
  */
 public class AnthropicLlmProvider implements LlmProvider {
 
@@ -62,10 +64,11 @@ public class AnthropicLlmProvider implements LlmProvider {
         MessageCreateParams.Builder params = MessageCreateParams.builder()
                 .model(config.model())
                 .maxTokens(config.maxTokens())
-                .system(system)
+                .system(system + "\n\nSubmit your answer by calling the `" + toolName
+                        + "` tool exactly once, with the complete result as its input. Do not answer in plain text.")
                 .addUserMessage(user)
                 .addTool(tool)
-                .toolChoice(ToolChoiceTool.builder().name(toolName).build());
+                .toolChoice(ToolChoiceAuto.builder().disableParallelToolUse(true).build());
         if (config.temperature() != null) {
             // Not exposed by this SDK version (newer models reject sampling parameters); sent raw if configured.
             params.putAdditionalBodyProperty("temperature", JsonValue.from(config.temperature()));
@@ -85,15 +88,43 @@ public class AnthropicLlmProvider implements LlmProvider {
         }
         for (ContentBlock block : message.content()) {
             if (block.toolUse().isPresent()) {
-                return block.toolUse().get()._input().convert(JsonNode.class);
+                JsonNode input = block.toolUse().get()._input().convert(JsonNode.class);
+                String embedded = embeddedParameter(input, schema.schema());
+                if (embedded != null) {
+                    // Seen in practice: the model wrote the remaining tool parameters as markup inside one string.
+                    throw new LlmException(name, 0, true,
+                            "malformed tool call (parameter '" + embedded + "' embedded in a string value)", null);
+                }
+                return input;
             }
         }
-        // Should not happen with a forced tool choice; accept a JSON text answer as a last resort.
+        // The model answered in text instead of calling the tool; accept a JSON text answer as a last resort.
         StringBuilder text = new StringBuilder();
         for (ContentBlock block : message.content()) {
             block.text().ifPresent(t -> text.append(t.text()));
         }
         return JsonExtraction.parseObject(name, text.toString());
+    }
+
+    /**
+     * Detects a tool call where the model wrote later parameters as {@code <parameter name="x">} markup inside an
+     * earlier string value: a top-level property is missing (or null) and some string mentions that markup for it.
+     * Code that merely quotes such markup (for example in a review finding) does not trigger this, because then every
+     * property is present. Returns the embedded property name, or null.
+     */
+    static String embeddedParameter(JsonNode input, JsonNode schema) {
+        if (input == null || !input.isObject()) {
+            return null;
+        }
+        String text = input.toString();
+        for (var it = schema.path("properties").fieldNames(); it.hasNext(); ) {
+            String property = it.next();
+            JsonNode value = input.get(property);
+            if ((value == null || value.isNull()) && text.contains("<parameter name=\\\"" + property + "\\\">")) {
+                return property;
+            }
+        }
+        return null;
     }
 
     static Tool.InputSchema toInputSchema(JsonNode schema) {

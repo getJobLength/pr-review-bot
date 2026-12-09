@@ -167,6 +167,10 @@ public class GitHubEventCommand implements CommandLineRunner, ExitCodeGenerator 
         }
         out.println("Reviewed " + ref + " (" + outcome.scope() + "): " + outcome.findings().size() + " inline comment(s), "
                 + outcome.nitpicks().size() + " nitpick(s), " + outcome.outsideDiff().size() + " outside the diff");
+        if (outcome.reviewErrors() > 0) {
+            out.println("The review is incomplete: " + outcome.reviewErrors() + " batch(es) failed (see the log above)");
+            return 1;
+        }
         return 0;
     }
 

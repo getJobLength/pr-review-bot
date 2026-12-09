@@ -98,13 +98,16 @@ public class CommentFormatter {
         appendFindings(sb, outcome, rich);
         appendDetails(sb, outcome, s, rich);
         sb.append(collapsible(rich, "\uD83E\uDEA7 Commands", commandsTable()));
-        sb.append("---\n_Reviewed commit `").append(shortHash(outcome.pr().sourceCommit())).append("` with ")
+        boolean incomplete = outcome.reviewErrors() > 0;
+        sb.append(incomplete ? "---\n_Review of commit `" : "---\n_Reviewed commit `")
+                .append(shortHash(outcome.pr().sourceCommit())).append(incomplete ? "` was incomplete; models: " : "` with ")
                 .append(outcome.reviewModels());
         if (s != null && s.model() != null) {
             sb.append("; summary by ").append(s.model());
         }
         sb.append(". Comment `").append(triggerPhrase).append("` to re-run._");
-        sb.append(markers.summary(outcome.pr().sourceCommit()));
+        // An incomplete review does not count as reviewed: the next run reviews everything again.
+        sb.append(markers.summary(incomplete ? null : outcome.pr().sourceCommit()));
         if (paused) {
             sb.append(markers.paused());
         }
