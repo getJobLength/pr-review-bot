@@ -135,6 +135,15 @@ that context. To block merges on serious findings, set `reviewbot.github.check-r
 
 ---
 
+### Run it from GitHub Actions (no server)
+
+Copy [`.github/workflows/ai-review.yml`](.github/workflows/ai-review.yml) into a repository and add an
+`ANTHROPIC_API_KEY` repository secret. The workflow builds the bot and runs
+`java -jar app/target/pr-review-bot.jar github-event`, which handles the current event like the webhook server would:
+pull request pushes get an (incremental) review, and comments get commands, answers and thread replies. It posts as
+`github-actions[bot]` using the job's `GITHUB_TOKEN`. Pull requests from forks and comments from people without write
+access are skipped. Comment-triggered runs only start once the workflow file is on the default branch.
+
 ## Configuration
 
 All settings live under `reviewbot.*` in `application.yml` and are bound to `@ConfigurationProperties` records

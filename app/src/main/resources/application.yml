@@ -74,7 +74,7 @@ reviewbot:
     strategy: ${REVIEWBOT_REVIEW_STRATEGY:single}
     providers: ${REVIEWBOT_REVIEW_PROVIDERS:claude-opus}
     judge: ${REVIEWBOT_REVIEW_JUDGE:}
-    min-severity: ${REVIEWBOT_MIN_SEVERITY:minor}
+    min-severity: ${REVIEWBOT_MIN_SEVERITY:nit}
     max-comments: ${REVIEWBOT_MAX_COMMENTS:25}
 
   summary:

@@ -45,6 +45,9 @@ public class CliRunner implements CommandLineRunner, ExitCodeGenerator {
 
     @Override
     public void run(String... args) {
+        if (args.length > 0 && GitHubEventCommand.COMMAND.equals(args[0])) {
+            return;
+        }
         Map<String, String> opts = parse(args);
         String platform = opts.getOrDefault("platform", "bitbucket");
         String owner = opts.getOrDefault("owner", opts.get("workspace"));
