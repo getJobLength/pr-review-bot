@@ -83,6 +83,15 @@ reviewbot:
     max-comments: ${REVIEWBOT_MAX_COMMENTS:25}
 
   # Token usage is recorded from every model response; the cost shows in the summary's review details.
+  # Static analysis reports (Checkstyle, PMD, SpotBugs XML, or SARIF from any tool) written by a build before the
+  # review runs. Comma-separated globs relative to root (empty: GITHUB_WORKSPACE, else the working directory), e.g.
+  # **/target/checkstyle-result.xml,**/target/pmd.xml,**/target/spotbugsXml.xml,**/*.sarif
+  analysis:
+    enabled: true
+    reports: ${REVIEWBOT_ANALYSIS_REPORTS:}
+    root: ${REVIEWBOT_ANALYSIS_ROOT:}
+    min-severity: minor
+    max-findings: 20
   cost:
     max-per-review: ${REVIEWBOT_MAX_COST_PER_REVIEW:}   # USD; empty = no budget
     # USD per million tokens (standard tier, no caching or batch discounts), checked 2026-12-09:
@@ -103,15 +112,6 @@ reviewbot:
       large-providers: ${REVIEWBOT_ROUTING_LARGE_PROVIDERS:claude-opus}
       risky-paths: ${REVIEWBOT_ROUTING_RISKY_PATHS:**/security/**,**/auth/**,**/*Auth*.java,**/*Security*.java,**/*Crypto*.java,**/db/migration/**}
 
-  # Static analysis reports (Checkstyle, PMD, SpotBugs XML, or SARIF from any tool) written by a build before the
-  # review runs. Comma-separated globs relative to root (empty: GITHUB_WORKSPACE, else the working directory), e.g.
-  # **/target/checkstyle-result.xml,**/target/pmd.xml,**/target/spotbugsXml.xml,**/*.sarif
-  analysis:
-    enabled: true
-    reports: ${REVIEWBOT_ANALYSIS_REPORTS:}
-    root: ${REVIEWBOT_ANALYSIS_ROOT:}
-    min-severity: minor
-    max-findings: 20
   summary:
     strategy: ${REVIEWBOT_SUMMARY_STRATEGY:single}
     providers: ${REVIEWBOT_SUMMARY_PROVIDERS:claude-haiku}

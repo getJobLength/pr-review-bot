@@ -4,9 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.reviewbot.analysis.AnalyzerFinding;
-import dev.reviewbot.analysis.StaticAnalysisStage;
-import dev.reviewbot.analysis.StaticAnalyzer;
 import dev.reviewbot.TestSupport;
 import dev.reviewbot.config.ReviewBotProperties;
 import dev.reviewbot.context.ChangedFilesContextProvider;
@@ -159,31 +156,31 @@ class ConversationalReviewTest {
     @Test
     void staticAnalysisResultsAreGivenToTheModelAndPostedWhenTheModelMissedThem() {
         host.files.put(DST + ":.reviewbot.yml", "static_analysis:\n  ignore_rules: [\"PMD:SystemPrintln\"]\n");
-        StaticAnalyzer tool = new StaticAnalyzer() {
+        dev.reviewbot.analysis.StaticAnalyzer tool = new dev.reviewbot.analysis.StaticAnalyzer() {
             @Override
             public String name() {
                 return "test";
             }
 
             @Override
-            public List<AnalyzerFinding> analyze(dev.reviewbot.context.ReviewContext context) {
+            public List<dev.reviewbot.analysis.AnalyzerFinding> analyze(dev.reviewbot.context.ReviewContext context) {
                 return List.of(
                         // same problem the model reports on line 13: not posted twice
-                        new AnalyzerFinding("PMD", "AvoidStringConcatInSql", "/home/runner/work/shop/" + JAVA, 14,
+                        new dev.reviewbot.analysis.AnalyzerFinding("PMD", "AvoidStringConcatInSql", "/home/runner/work/shop/" + JAVA, 14,
                                 Severity.MAJOR, Category.SECURITY, "SQL built by concatenation"),
                         // posted, attributed to the tool (path relative to the source root)
-                        new AnalyzerFinding("SpotBugs", "NP_NULL_ON_SOME_PATH", "com/acme/UserService.java", 16,
+                        new dev.reviewbot.analysis.AnalyzerFinding("SpotBugs", "NP_NULL_ON_SOME_PATH", "com/acme/UserService.java", 16,
                                 Severity.MAJOR, Category.BUG, "Possible null dereference of u"),
                         // below min_severity: only context for the model
-                        new AnalyzerFinding("Checkstyle", "FinalLocalVariable", JAVA, 14, Severity.NIT, Category.MAINTAINABILITY,
+                        new dev.reviewbot.analysis.AnalyzerFinding("Checkstyle", "FinalLocalVariable", JAVA, 14, Severity.NIT, Category.MAINTAINABILITY,
                                 "Variable 'u' should be declared final"),
                         // ignored in .reviewbot.yml, an unchanged line, and a file outside the diff
-                        new AnalyzerFinding("PMD", "SystemPrintln", JAVA, 15, Severity.MAJOR, Category.STYLE, "println"),
-                        new AnalyzerFinding("PMD", "UnusedField", JAVA, 10, Severity.MAJOR, Category.BUG, "unused"),
-                        new AnalyzerFinding("PMD", "UnusedField", "src/Other.java", 3, Severity.MAJOR, Category.BUG, "unused"));
+                        new dev.reviewbot.analysis.AnalyzerFinding("PMD", "SystemPrintln", JAVA, 15, Severity.MAJOR, Category.STYLE, "println"),
+                        new dev.reviewbot.analysis.AnalyzerFinding("PMD", "UnusedField", JAVA, 10, Severity.MAJOR, Category.BUG, "unused"),
+                        new dev.reviewbot.analysis.AnalyzerFinding("PMD", "UnusedField", "src/Other.java", 3, Severity.MAJOR, Category.BUG, "unused"));
             }
         };
-        engine.setStaticAnalysis(new StaticAnalysisStage(List.of(tool), 20));
+        engine.setStaticAnalysis(new dev.reviewbot.analysis.StaticAnalysisStage(List.of(tool), 20));
 
         ReviewOutcome outcome = run(Mode.AUTO);
 
