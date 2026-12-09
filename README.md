@@ -293,10 +293,34 @@ Comment on the pull request (or in a review thread) mentioning the bot:
 | `@reviewbot summary` | Regenerates the "Summary by AI review" section in the PR description |
 | `@reviewbot resolve` | Resolves the bot's open review threads |
 | `@reviewbot help` | Lists the commands |
+| `@reviewbot learn: <rule>` | Remembers a team preference for all later reviews of this repository |
+| `@reviewbot learnings` | Lists what the bot learned, with ids |
+| `@reviewbot forget <id>` | Removes a learning |
 | `@reviewbot <question>` | Answers using the diff, the latest review and the PR |
 | any reply in a bot thread | Answers in the thread, with the file's diff and surrounding code as context |
 | `@reviewbot ignore` in the PR description | No automatic reviews for this PR |
 | `@reviewbot summary` in the PR description | Marks where the summary section goes (otherwise it is appended) |
+
+#### Learning team preferences
+
+When someone replies to one of the bot's findings and rejects it because of how the team works ("we don't do it this
+way", "won't fix, we use generated SQL here"), the chat model also writes that preference down as a general rule. The bot
+confirms it in its reply ("📝 Learned `L3f2a1c`: ...") and adds it to the instructions of every later review and chat
+in the repository. `@reviewbot learn: <rule>` adds one directly. Learnings can be limited to a path glob, and
+`@reviewbot forget <id>` removes one.
+
+| `reviewbot.learnings.*` | Default | |
+|---|---|---|
+| `store` | `file` | `file`: JSON per repository under `dir` (mount it as a volume in Docker). `host`: a note on the code host; on GitHub an issue titled "Review bot learnings" with the label `reviewbot`, which people can read and edit, one learning per line. `none`: off |
+| `dir` | `data/learnings` | Directory for the `file` store |
+| `max-in-prompt` | `40` | Most recent learnings added to a prompt |
+| `from-replies` | `true` | Learn from replies that reject a finding (not only from `learn:`) |
+
+The GitHub Actions workflow uses the `host` store, because the runner's disk is discarded after each job; it needs only
+the `issues: write` permission the workflow already has. Bitbucket has no `host` store yet; use `file` there. Reactions
+such as 👎 are not used: GitHub does not send events for them. Learnings become review instructions, so anyone who can teach the
+bot can steer its reviews: the workflow only accepts comments from owners, members and collaborators, and every learning
+is visible (in the issue, or with `@reviewbot learnings`) and can be removed.
 
 Quoted text and code in a comment are not treated as commands. The bot's own comments carry hidden markers, so it never
 answers itself.

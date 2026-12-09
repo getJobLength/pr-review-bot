@@ -78,6 +78,8 @@ jobs:
           REVIEWBOT_ROUTING_ENABLED: 'true'
           REVIEWBOT_REVIEW_PROVIDERS: claude-opus
           ANTHROPIC_REVIEW_MODEL: claude-opus-5-5
+          # Learnings live in an issue labelled "reviewbot": the runner's disk is discarded after each job.
+          REVIEWBOT_LEARNINGS_STORE: host
           REVIEWBOT_SUMMARY_STRATEGY: single
           REVIEWBOT_SUMMARY_PROVIDERS: claude-haiku
           ANTHROPIC_SUMMARY_MODEL: claude-haiku-5-5

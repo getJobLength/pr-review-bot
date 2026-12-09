@@ -330,6 +330,34 @@ class GitHubHostTest {
     }
 
     @Test
+    void repositoryNotesLiveInALabelledIssue() {
+        String list = REPO + "/issues?labels=reviewbot&state=all&per_page=100";
+        server.expect(once(), requestTo(list)).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo(REPO + "/labels")).andExpect(method(HttpMethod.POST)).andExpect(capture())
+                .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
+        server.expect(once(), requestTo(REPO + "/issues")).andExpect(method(HttpMethod.POST)).andExpect(capture())
+                .andRespond(withSuccess("{\"number\":9}", MediaType.APPLICATION_JSON));
+        String existing = """
+                [{"number":3,"body":"unrelated issue"},
+                 {"number":9,"body":"- `L1` Rule one\\n\\n<!-- reviewbot:note learnings -->"},
+                 {"number":2,"pull_request":{},"body":"<!-- reviewbot:note learnings -->"}]
+                """;
+        server.expect(once(), requestTo(list)).andRespond(withSuccess(existing, MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo(list)).andRespond(withSuccess(existing, MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo(REPO + "/issues/9")).andExpect(method(HttpMethod.PATCH)).andExpect(capture())
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        GitHubHost host = host(Map.of());
+
+        assertThat(host.writeRepoNote(REF, "learnings", "Review bot learnings", "- `L1` Rule one")).isTrue();
+        assertThat(host.readRepoNote(REF, "learnings")).contains("- `L1` Rule one");
+        assertThat(host.writeRepoNote(REF, "learnings", "Review bot learnings", "- `L2` Rule two")).isTrue();
+        server.verify();
+        assertThat(bodies.get(1).path("labels").get(0).asText()).isEqualTo("reviewbot");
+        assertThat(bodies.get(1).path("body").asText()).endsWith("<!-- reviewbot:note learnings -->");
+        assertThat(bodies.getLast().path("body").asText()).startsWith("- `L2` Rule two");
+    }
+
+    @Test
     void graphqlUrlForGithubDotCom() {
         GitHubProperties p = TestSupport.bind("reviewbot.github", GitHubProperties.class, Map.of());
         assertThat(GitHubApi.forTesting(RestClient.builder(), p).graphqlUri()).hasToString("https://api.github.com/graphql");
