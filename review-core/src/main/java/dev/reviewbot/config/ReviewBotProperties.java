@@ -19,6 +19,7 @@ public record ReviewBotProperties(
         @DefaultValue Summary summary,
         @DefaultValue Context context,
         @DefaultValue Chat chat,
+        @DefaultValue Cost cost,
         @DefaultValue Retry retry) {
 
     public ReviewBotProperties {
@@ -117,6 +118,76 @@ public record ReviewBotProperties(
             @DefaultValue("8") int maxSearchSymbols,
             @DefaultValue("3") int maxSearchResultsPerSymbol,
             @DefaultValue({".reviewbot.yml", "REVIEWBOT.md"}) List<String> guidelineFiles) {}
+
+    /**
+     * Cost tracking and control.
+     *
+     * @param prices            USD per million tokens, keyed by model id (as sent to the API)
+     * @param maxPerReview      optional budget for one review run in USD; when the estimate is higher the review is
+     *                          routed to the small-change providers, and skipped if even those exceed it
+     * @param routing           which providers review which pull requests
+     */
+    public record Cost(
+            Map<String, Price> prices,
+            Double maxPerReview,
+            @DefaultValue Routing routing) {
+
+        public Cost {
+            prices = prices == null ? Map.of() : Map.copyOf(prices);
+        }
+
+        /** Price of a model, also matching ids with a suffix (for example a dated snapshot). */
+        public java.util.Optional<Price> priceOf(String model) {
+            if (model == null) {
+                return java.util.Optional.empty();
+            }
+            Price exact = prices.get(model);
+            if (exact != null) {
+                return java.util.Optional.of(exact);
+            }
+            return prices.entrySet().stream().filter(e -> model.startsWith(e.getKey()))
+                    .max(java.util.Comparator.comparingInt(e -> e.getKey().length())).map(Map.Entry::getValue);
+        }
+    }
+
+    /**
+     * USD per million input and output tokens. Some models charge more for long prompts: when a call's input exceeds
+     * {@code longContextAbove} tokens, {@code longInput} and {@code longOutput} apply to the whole call.
+     */
+    public record Price(double input, double output, Long longContextAbove, Double longInput, Double longOutput) {
+
+        /** USD for one call. */
+        public double cost(long inputTokens, long outputTokens) {
+            boolean longContext = longContextAbove != null && inputTokens > longContextAbove;
+            double in = longContext && longInput != null ? longInput : input;
+            double out = longContext && longOutput != null ? longOutput : output;
+            return (inputTokens * in + outputTokens * out) / 1_000_000d;
+        }
+    }
+
+    /**
+     * Model routing by pull request size and risk. Disabled by default: then {@code review.providers} review everything.
+     *
+     * @param smallMaxLines  changed lines (added + removed, reviewable files) up to which a change counts as small
+     * @param smallProviders providers for small changes
+     * @param largeMinLines  changed lines from which a change counts as large
+     * @param largeProviders providers for large or risky changes
+     * @param riskyPaths     globs; touching any of these makes a change risky regardless of size
+     */
+    public record Routing(
+            @DefaultValue("false") boolean enabled,
+            @DefaultValue("150") int smallMaxLines,
+            List<String> smallProviders,
+            @DefaultValue("800") int largeMinLines,
+            List<String> largeProviders,
+            List<String> riskyPaths) {
+
+        public Routing {
+            smallProviders = smallProviders == null ? List.of() : List.copyOf(smallProviders);
+            largeProviders = largeProviders == null ? List.of() : List.copyOf(largeProviders);
+            riskyPaths = riskyPaths == null ? List.of() : List.copyOf(riskyPaths);
+        }
+    }
 
     /** Retry policy for LLM calls (429 / 5xx / network errors). */
     public record Retry(

@@ -235,6 +235,22 @@ Summaries and findings have separate provider settings. A cheap fast model can w
 | `context.code-search` | `true` | Look up usages of changed functions and types (`max-search-symbols`, `max-search-results-per-symbol`) |
 | `context.max-context-tokens` | `24000` | Budget for all extra context in one batch |
 
+### Cost control
+
+Every model response's token usage is recorded, and the summary's review details show the cost, for example
+`Cost: $0.0421 (12,345 input + 2,345 output tokens; claude-opus-5-5 ×3, claude-haiku-5-5)`. Prices come from
+`reviewbot.cost.prices` (USD per million tokens, keyed by model id; defaults in `application.yml` with their sources).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cost.routing.enabled` | `false` | Pick the review models by size and risk |
+| `cost.routing.small-max-lines` / `small-providers` | `150` / `claude-sonnet` | Changes up to this many changed lines |
+| `cost.routing.large-min-lines` / `large-providers` | `800` / `claude-opus` | Changes from this many lines, or touching `risky-paths` |
+| `cost.routing.risky-paths` | security, auth, crypto, DB migrations | Globs that always get the large providers |
+| `cost.max-per-review` | none | USD budget per review: above the estimate the small providers are used; if they are still over, the review is skipped |
+
+Medium-sized changes use `review.providers`. The GitHub Actions workflow turns routing on.
+
 ### Repository guidelines
 
 Put a `.reviewbot.yml` and/or `REVIEWBOT.md` in the repository:

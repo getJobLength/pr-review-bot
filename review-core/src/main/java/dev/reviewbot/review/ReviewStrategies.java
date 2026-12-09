@@ -25,8 +25,14 @@ public class ReviewStrategies {
     }
 
     public ReviewExecutor reviewExecutor(RepoGuidelines guidelines) {
+        return reviewExecutor(guidelines, List.of());
+    }
+
+    /** @param providers overrides {@code review.providers} when not empty (model routing) */
+    public ReviewExecutor reviewExecutor(RepoGuidelines guidelines, List<String> providers) {
         ReviewBotProperties.Review review = properties.review();
-        List<String> names = requireProviders(review.providers(), "reviewbot.review.providers");
+        List<String> names = providers == null || providers.isEmpty()
+                ? requireProviders(review.providers(), "reviewbot.review.providers") : providers;
         return switch (normalize(review.strategy())) {
             case "single" -> new ProviderReviewExecutor(registry.get(names.getFirst()));
             case "fallback" -> new ProviderReviewExecutor(new FallbackLlmProvider(registry.getAll(names)));
