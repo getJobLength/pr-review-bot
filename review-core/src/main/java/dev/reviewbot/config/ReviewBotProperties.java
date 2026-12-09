@@ -18,6 +18,7 @@ public record ReviewBotProperties(
         @DefaultValue Review review,
         @DefaultValue Summary summary,
         @DefaultValue Context context,
+        @DefaultValue Chat chat,
         @DefaultValue Retry retry) {
 
     public ReviewBotProperties {
@@ -55,8 +56,15 @@ public record ReviewBotProperties(
             @DefaultValue("claude-opus") List<String> providers,
             /* Optional provider that consolidates ensemble findings. */
             String judge,
-            @DefaultValue("minor") Severity minSeverity,
+            /* Findings below this severity are dropped. */
+            @DefaultValue("nit") Severity minSeverity,
+            /* Findings at or above this severity become inline comments; the rest are listed as nitpicks in the summary. */
+            @DefaultValue("minor") Severity inlineMinSeverity,
+            /* Maximum number of inline comments per review. */
             @DefaultValue("25") int maxComments,
+            @DefaultValue("30") int maxNitpicks,
+            /* chill: only clear problems; assertive: also smaller issues and style. Repositories can override it. */
+            @DefaultValue("chill") String profile,
             /* Budget for the rendered diff of one batch (tokens, estimated as chars / 4). */
             @DefaultValue("24000") int maxDiffTokensPerBatch,
             /* Model comments on lines outside the diff are moved to the nearest changed line within this distance, else dropped. */
@@ -65,7 +73,12 @@ public record ReviewBotProperties(
                     "**/*.min.js", "**/*.min.css", "**/*.map", "**/dist/**", "**/build/**", "**/target/**",
                     "**/generated/**", "**/*.generated.*", "**/*.pb.go", "**/*.svg", "**/*.png", "**/*.jpg",
                     "**/*.jpeg", "**/*.gif", "**/*.ico", "**/*.pdf", "**/*.jar", "**/*.zip"}) List<String> ignore,
+            /* How people address the bot in comments, for example "@reviewbot pause" or "@reviewbot why is this a bug?". */
+            @DefaultValue("@reviewbot") String mention,
+            /* Kept for compatibility: a comment containing this phrase requests a review. */
             @DefaultValue("@reviewbot review") String triggerPhrase,
+            /* Review only the commits pushed since the last review (when the host can produce that diff). */
+            @DefaultValue("true") boolean incremental,
             @DefaultValue("true") boolean postInline,
             @DefaultValue("true") boolean skipDrafts,
             /* html-comment (<!-- ... -->) or link-reference ([//]: # (...)) for the hidden markers in bot comments. */
@@ -77,7 +90,23 @@ public record ReviewBotProperties(
             @DefaultValue("single") String strategy,
             @DefaultValue("claude-haiku") List<String> providers,
             @DefaultValue("48000") int maxDiffTokens,
-            @DefaultValue("true") boolean enabled) {}
+            @DefaultValue("true") boolean enabled,
+            /* Write a high-level summary into the PR description (between hidden markers, or at an "@reviewbot summary" placeholder). */
+            @DefaultValue("true") boolean updateDescription,
+            /* Ask for a Mermaid sequence diagram where the change has an interesting flow (rendered on GitHub). */
+            @DefaultValue("true") boolean sequenceDiagrams) {}
+
+    /** Answers to questions in comment threads and @mentions. */
+    public record Chat(
+            @DefaultValue("true") boolean enabled,
+            /* Providers tried in order; empty means the review providers. */
+            List<String> providers,
+            @DefaultValue("24000") int maxContextTokens) {
+
+        public Chat {
+            providers = providers == null ? List.of() : List.copyOf(providers);
+        }
+    }
 
     /** Codebase-aware context sent along with the diff. */
     public record Context(

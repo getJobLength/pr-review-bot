@@ -18,6 +18,9 @@ public final class ReviewSchemas {
     public static final JsonSchema SUMMARY = new JsonSchema("pr_summary",
             "Submit the pull request summary.", summarySchema());
 
+    public static final JsonSchema CHAT = new JsonSchema("chat_reply",
+            "Submit the reply to the comment.", chatSchema());
+
     private ReviewSchemas() {}
 
     private static ObjectNode findingsSchema() {
@@ -44,19 +47,46 @@ public final class ReviewSchemas {
     }
 
     private static ObjectNode summarySchema() {
-        ObjectNode change = object("path", "summary");
-        ((ObjectNode) change.get("properties")).set("path", string("File path."));
-        ((ObjectNode) change.get("properties")).set("summary", string("One sentence on what changed in this file."));
+        ObjectNode change = object("paths", "summary");
+        ObjectNode paths = M.createObjectNode();
+        paths.put("type", "array");
+        paths.set("items", string("File path."));
+        paths.put("description", "Related files changed for the same purpose (one or more).");
+        ((ObjectNode) change.get("properties")).set("paths", paths);
+        ((ObjectNode) change.get("properties")).set("summary", string("One or two sentences on what changed in these files and why."));
 
-        ObjectNode root = object("overview", "walkthrough", "risk", "risk_rationale");
+        ObjectNode highlight = object("kind", "text");
+        ((ObjectNode) highlight.get("properties")).set("kind", enumOf("Kind of change.", "new_feature", "bug_fix",
+                "enhancement", "refactor", "performance", "security", "tests", "documentation", "chore"));
+        ((ObjectNode) highlight.get("properties")).set("text", string("One release-note style sentence for end users or maintainers."));
+
+        ObjectNode root = object("overview", "walkthrough", "highlights", "sequence_diagram", "effort", "effort_minutes",
+                "risk", "risk_rationale");
         ObjectNode p = (ObjectNode) root.get("properties");
-        p.set("overview", string("2-5 sentence Markdown overview of what the pull request does and why."));
+        p.set("overview", string("Walkthrough: one Markdown paragraph (3-6 sentences) on what the pull request does and why."));
         ObjectNode walkthrough = M.createObjectNode();
         walkthrough.put("type", "array");
+        walkthrough.put("description", "Changes grouped into cohorts of related files; every changed file appears once.");
         walkthrough.set("items", change);
         p.set("walkthrough", walkthrough);
+        ObjectNode highlights = M.createObjectNode();
+        highlights.put("type", "array");
+        highlights.put("description", "1-6 release-note bullets summarising the user-visible effect.");
+        highlights.set("items", highlight);
+        p.set("highlights", highlights);
+        p.set("sequence_diagram", string("A Mermaid sequenceDiagram (source only, no code fence) showing the main "
+                + "interaction the change introduces or modifies between components; empty string when the change has no "
+                + "meaningful control flow (docs, config, small fixes)."));
+        p.set("effort", integer("Estimated review effort from 1 (trivial) to 5 (very complex)."));
+        p.set("effort_minutes", integer("Estimated minutes an experienced reviewer needs."));
         p.set("risk", enumOf("Overall risk of merging.", "low", "medium", "high"));
         p.set("risk_rationale", string("One sentence explaining the risk level."));
+        return root;
+    }
+
+    private static ObjectNode chatSchema() {
+        ObjectNode root = object("reply");
+        ((ObjectNode) root.get("properties")).set("reply", string("The answer in Markdown."));
         return root;
     }
 

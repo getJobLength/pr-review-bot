@@ -63,6 +63,12 @@ public class GitHubApi {
         return UriComponentsBuilder.fromUriString(apiUrl);
     }
 
+    /** GraphQL endpoint: {@code https://api.github.com/graphql}, or {@code https://HOST/api/graphql} on Enterprise Server. */
+    public URI graphqlUri() {
+        String base = apiUrl.endsWith("/api/v3") ? apiUrl.substring(0, apiUrl.length() - 2) : apiUrl + "/";
+        return URI.create(base + "graphql");
+    }
+
     /** Sends a request; never throws on HTTP error status (see {@link #check}). */
     public Response send(HttpMethod method, URI uri, String authorization, String accept, Object jsonBody) {
         URI current = uri;

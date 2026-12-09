@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.reviewbot.config.ReviewBotProperties;
 import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.WebhookSignatureVerifier;
+import dev.reviewbot.review.ConversationService;
 import dev.reviewbot.review.Markers;
 import dev.reviewbot.review.ReviewService;
 import dev.reviewbot.review.ReviewService.Decision;
@@ -126,28 +127,28 @@ public class GitHubWebhookController {
                 if (issue.path("pull_request").isMissingNode()) {
                     yield Decision.ignored("comment is on an issue, not a pull request");
                 }
-                yield manualRerun(payload.path("comment"), new PrRef(owner, repo, issue.path("number").asLong()), "");
+                yield comment(payload.path("comment"), new PrRef(owner, repo, issue.path("number").asLong()), false);
             }
             case "pull_request_review_comment" -> {
                 if (!"created".equals(action)) {
                     yield Decision.ignored("comment action " + action);
                 }
                 JsonNode pr = payload.path("pull_request");
-                yield manualRerun(payload.path("comment"), new PrRef(owner, repo, pr.path("number").asLong()),
-                        pr.path("head").path("sha").asText(""));
+                yield comment(payload.path("comment"), new PrRef(owner, repo, pr.path("number").asLong()), true);
             }
             default -> Decision.ignored("event " + event + " is not handled");
         };
     }
 
-    private Decision manualRerun(JsonNode comment, PrRef ref, String commit) {
+    /** Commands ("@reviewbot review", "pause", ...), questions to the bot and replies in the bot's threads. */
+    private Decision comment(JsonNode comment, PrRef ref, boolean inline) {
         String body = comment.path("body").asText("");
         if (Markers.isBotComment(body) || "Bot".equals(comment.path("user").path("type").asText())) {
             return Decision.ignored("comment by a bot");
         }
-        if (!ReviewService.isTriggerComment(body, properties.review().triggerPhrase())) {
-            return Decision.ignored("comment does not contain the trigger phrase");
-        }
-        return reviewService.submit(new ReviewService.ReviewRequest(GitHubHost.PLATFORM, ref, commit, true, "manual re-run"));
+        JsonNode parent = comment.path("in_reply_to_id");
+        return reviewService.handleComment(new ConversationService.CommentEvent(GitHubHost.PLATFORM, ref,
+                comment.path("id").asLong(), body, parent.isNumber() ? parent.asLong() : null, inline,
+                comment.path("user").path("login").asText("")));
     }
 }

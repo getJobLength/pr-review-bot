@@ -1,0 +1,336 @@
+package dev.reviewbot.review;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.reviewbot.TestSupport;
+import dev.reviewbot.config.ReviewBotProperties;
+import dev.reviewbot.context.ChangedFilesContextProvider;
+import dev.reviewbot.context.ContextAssembler;
+import dev.reviewbot.context.RepoGuidelinesLoader;
+import dev.reviewbot.host.FakeHost;
+import dev.reviewbot.host.HostComment;
+import dev.reviewbot.host.PrRef;
+import dev.reviewbot.host.PullRequestInfo;
+import dev.reviewbot.llm.JsonSchema;
+import dev.reviewbot.llm.LlmProvider;
+import dev.reviewbot.llm.ProviderRegistry;
+import dev.reviewbot.review.ConversationService.CommentEvent;
+import dev.reviewbot.review.ReviewEngine.Mode;
+import dev.reviewbot.review.ReviewEngine.Options;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The conversational, CodeRabbit-style behaviour on an in-memory host: nitpicks and outside-diff remarks, the PR
+ * description summary, incremental reviews, pause/resume, repository rules, and answering questions in threads.
+ */
+class ConversationalReviewTest {
+
+    private static final ObjectMapper M = new ObjectMapper();
+    private static final String JAVA = "src/main/java/com/acme/UserService.java";
+    private static final String EXTRA = "src/main/java/com/acme/Extra.java";
+    private static final String DST = "base0001";
+    private static final PrRef REF = new PrRef("acme", "shop", 7);
+    private static final String EXTRA_DIFF = """
+            diff --git a/%1$s b/%1$s
+            new file mode 100644
+            --- /dev/null
+            +++ b/%1$s
+            @@ -0,0 +1,3 @@
+            +class Extra {
+            +    int x = Integer.parseInt(System.getenv("X"));
+            +}
+            """.formatted(EXTRA);
+
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ConcurrentLinkedQueue<String> reviewPrompts = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<String> reviewSystems = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<String> chatPrompts = new ConcurrentLinkedQueue<>();
+    private FakeHost host;
+    private ReviewEngine engine;
+    private ConversationService conversation;
+    private CommentFormatter formatter;
+
+    private final LlmProvider model = new LlmProvider() {
+        @Override
+        public String name() {
+            return "fake-model";
+        }
+
+        @Override
+        public JsonNode completeJson(String system, String user, JsonSchema schema) {
+            try {
+                if (schema.name().equals(ReviewSchemas.SUMMARY.name())) {
+                    return M.readTree("""
+                            {"overview":"Adds a raw SQL lookup.","walkthrough":[{"paths":["%s"],"summary":"SQL lookup"}],
+                             "highlights":[{"kind":"new_feature","text":"Faster user lookup."},
+                                           {"kind":"bug_fix","text":"Handles missing users."}],
+                             "sequence_diagram":"sequenceDiagram\\n  Client->>UserService: find(id)\\n  UserService->>DB: query",
+                             "effort":3,"effort_minutes":20,"risk":"high","risk_rationale":"Data access."}
+                            """.formatted(JAVA));
+                }
+                if (schema.name().equals(ReviewSchemas.CHAT.name())) {
+                    chatPrompts.add(system + "\n" + user);
+                    return M.readTree("{\"reply\":\"Because `id` is concatenated into the SQL string.\"}");
+                }
+                reviewPrompts.add(user);
+                reviewSystems.add(system);
+                if (user.contains(EXTRA)) {
+                    return M.readTree("""
+                            {"findings":[{"path":"%s","line":2,"severity":"major","category":"bug",
+                             "title":"Unchecked environment variable","body":"X may be missing.","suggestion":null}]}
+                            """.formatted(EXTRA));
+                }
+                return M.readTree("""
+                        {"findings":[
+                          {"path":"%1$s","line":13,"severity":"critical","category":"security",
+                           "title":"SQL injection through the id parameter","body":"Concatenated SQL.","suggestion":"User u = repo.queryById(id);"},
+                          {"path":"%1$s","line":15,"severity":"nit","category":"style",
+                           "title":"Log message wording","body":"Consider rewording.","suggestion":null},
+                          {"path":"%1$s","line":60,"severity":"major","category":"bug",
+                           "title":"Unclosed connection elsewhere in the file","body":"Close it.","suggestion":null}
+                        ]}
+                        """.formatted(JAVA));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    };
+
+    @BeforeEach
+    void setUp() {
+        host = new FakeHost(new PullRequestInfo("acme", "shop", 7, "Use SQL for user lookup", "Original description.",
+                "dana", "OPEN", false, "feature", "c1", "main", DST));
+        host.diff = TestSupport.resource("/diffs/simple.diff");
+        build(Map.of());
+    }
+
+    private void build(Map<String, String> extra) {
+        Map<String, String> props = new HashMap<>(Map.of(
+                "reviewbot.providers.fake.type", "fake",
+                "reviewbot.review.providers", "fake",
+                "reviewbot.summary.providers", "fake"));
+        props.putAll(extra);
+        ReviewBotProperties properties = TestSupport.properties(props);
+        ProviderRegistry registry = new ProviderRegistry(properties, (name, config) -> model, d -> { });
+        formatter = new CommentFormatter(new Markers("html-comment"), properties.review().mention(),
+                properties.review().triggerPhrase());
+        RepoGuidelinesLoader guidelines = new RepoGuidelinesLoader(properties.context().guidelineFiles());
+        engine = new ReviewEngine(properties, new ReviewStrategies(properties, registry, executor, new FindingMerger()),
+                guidelines, new ContextAssembler(List.of(new ChangedFilesContextProvider(6000)), 24000),
+                new ReviewPublisher(formatter, true, properties.summary().updateDescription()), executor);
+        conversation = new ConversationService(properties, registry, guidelines, formatter, engine);
+    }
+
+    @AfterEach
+    void close() {
+        executor.close();
+    }
+
+    private ReviewOutcome run(Mode mode) {
+        return engine.run(host, REF, new Options(mode, false));
+    }
+
+    private CommentEvent event(HostComment c) {
+        return new CommentEvent("fake", REF, c.id(), c.body(), c.parentId(), c.isInline(), c.author());
+    }
+
+    @Test
+    void sortsFindingsIntoInlineNitpicksAndOutsideDiffAndWritesTheDescription() {
+        ReviewOutcome outcome = run(Mode.AUTO);
+
+        assertThat(outcome.findings()).extracting(Finding::line).containsExactly(13);
+        assertThat(outcome.nitpicks()).extracting(Finding::line).containsExactly(15);
+        assertThat(outcome.outsideDiff()).extracting(Finding::line).containsExactly(60);
+        assertThat(host.inlinePosted).singleElement().satisfies(c ->
+                assertThat(c.body()).contains("Prompt for AI agents", "In " + JAVA + " around line 13", "```suggestion"));
+
+        String summary = host.summaryBody();
+        assertThat(summary).contains("### Walkthrough", "Adds a raw SQL lookup.", "**Actionable comments posted: 1**",
+                "<summary>🧹 Nitpick comments (1)</summary>", "Outside diff range comments (1)",
+                "```mermaid\nsequenceDiagram", "Estimated review effort:** 🎯 3 (Moderate) | ⏱️ ~20 minutes",
+                "Review details", "**Reviewed:** all changes", "@reviewbot pause", "<!-- reviewbot:summary commit=c1 -->");
+
+        assertThat(host.descriptions).singleElement().satisfies(d -> assertThat(d)
+                .startsWith("Original description.")
+                .contains("## Summary by AI review", "- **New Features**\n  - Faster user lookup.", "- **Bug Fixes**",
+                        "<!-- reviewbot:description-start -->", "<!-- reviewbot:description-end -->"));
+
+        engine.regenerateSummary(host, REF); // same content: no second update
+        assertThat(host.descriptions).hasSize(1);
+        assertThat(reviewPrompts.peek()).doesNotContain("Summary by AI review");
+    }
+
+    @Test
+    void plainHostsGetNoHtmlOrDiagrams() {
+        host.rich = false;
+        run(Mode.AUTO);
+        assertThat(host.summaryBody()).doesNotContain("<details>", "```mermaid").contains("**🧹 Nitpick comments (1)**");
+        assertThat(host.inlinePosted.getFirst().body()).doesNotContain("Prompt for AI agents");
+    }
+
+    @Test
+    void reviewsOnlyNewCommitsAfterAPush() {
+        run(Mode.AUTO);
+        reviewPrompts.clear();
+        host.push("c2");
+        host.diff = host.diff + EXTRA_DIFF;
+        host.incrementalDiffs.put("c1..c2", EXTRA_DIFF);
+
+        ReviewOutcome second = run(Mode.AUTO);
+
+        assertThat(host.incrementalRequests).containsExactly("c1..c2");
+        assertThat(second.scope()).isEqualTo("commits c1..c2 (incremental)");
+        assertThat(reviewPrompts).singleElement().satisfies(p -> assertThat(p).contains(EXTRA).doesNotContain("UserService.java\n"));
+        assertThat(second.findings()).extracting(Finding::path).containsExactly(EXTRA);
+        assertThat(host.summaryBody()).contains("commit=c2", "**Reviewed:** commits c1..c2 (incremental)");
+        // The SQL comment from the first run is still there and was not re-posted.
+        assertThat(host.inlinePosted).extracting(c -> c.finding().line()).containsExactly(13, 2);
+
+        assertThat(run(Mode.AUTO).skippedReason()).contains("already reviewed");
+        ReviewOutcome manual = run(Mode.REVIEW); // nothing new: a manual review looks at everything again
+        assertThat(manual.scope()).isEqualTo("all changes");
+        assertThat(host.incrementalRequests).hasSize(1);
+    }
+
+    @Test
+    void fallsBackToAFullReviewWhenTheIncrementalDiffIsUnavailable() {
+        run(Mode.AUTO);
+        host.push("c3"); // e.g. after a force push: no compare diff
+        assertThat(run(Mode.AUTO).scope()).isEqualTo("all changes");
+        assertThat(run(Mode.FULL).scope()).isEqualTo("all changes");
+    }
+
+    @Test
+    void pauseStopsAutomaticReviewsUntilResumed() {
+        run(Mode.AUTO);
+        HostComment pause = host.addUserComment("@reviewbot pause", null, null, null);
+        conversation.handle(host, event(pause), BotCommand.PAUSE);
+
+        assertThat(host.summaryBody()).contains("Automatic reviews are paused", "<!-- reviewbot:paused -->");
+        assertThat(host.replies.getLast()).contains("Automatic reviews are paused for this pull request");
+
+        host.push("c2");
+        assertThat(run(Mode.AUTO).skippedReason()).contains("paused");
+        run(Mode.REVIEW); // a requested review still runs and keeps the pause
+        assertThat(host.summaryBody()).contains("commit=c2", "<!-- reviewbot:paused -->");
+
+        HostComment resume = host.addUserComment("@reviewbot resume", null, null, null);
+        conversation.handle(host, event(resume), BotCommand.RESUME);
+        assertThat(host.summaryBody()).doesNotContain("reviewbot:paused", "Automatic reviews are paused");
+        host.push("c4");
+        assertThat(run(Mode.AUTO).isSkipped()).isFalse();
+    }
+
+    @Test
+    void pauseBeforeTheFirstReviewCreatesAPlaceholder() {
+        HostComment pause = host.addUserComment("@reviewbot pause", null, null, null);
+        conversation.handle(host, event(pause), BotCommand.PAUSE);
+        assertThat(host.summaryBody()).contains("_No review yet._", "<!-- reviewbot:paused -->");
+        assertThat(run(Mode.AUTO).skippedReason()).contains("paused");
+    }
+
+    @Test
+    void descriptionIgnoreAndRepositoryAutoReviewRulesSkipAutomaticReviews() {
+        host.pr = withDescriptionAndTitle("Please @reviewbot ignore this one", "Use SQL");
+        assertThat(run(Mode.AUTO).skippedReason()).contains("@reviewbot ignore");
+        assertThat(run(Mode.REVIEW).isSkipped()).isFalse();
+
+        setUp();
+        host.files.put(DST + ":.reviewbot.yml", """
+                reviews:
+                  auto_review:
+                    base_branches: ["release/.*"]
+                """);
+        assertThat(run(Mode.AUTO).skippedReason()).contains("target branch main");
+
+        setUp();
+        host.files.put(DST + ":.reviewbot.yml", "auto_review:\n  ignore_title_keywords: [WIP]\n");
+        host.pr = withDescriptionAndTitle("", "WIP: use SQL");
+        assertThat(run(Mode.AUTO).skippedReason()).contains("WIP");
+    }
+
+    @Test
+    void pathInstructionsAndProfileReachThePrompts() {
+        host.files.put(DST + ":.reviewbot.yml", """
+                profile: assertive
+                path_instructions:
+                  - path: "**/*Service.java"
+                    instructions: Services must not build SQL by hand.
+                  - path: "docs/**"
+                    instructions: Check spelling.
+                """);
+        run(Mode.AUTO);
+        assertThat(reviewPrompts.peek()).contains("Path-specific review instructions",
+                "For `**/*Service.java` (" + JAVA + "): Services must not build SQL by hand.").doesNotContain("Check spelling");
+        assertThat(reviewSystems.peek()).contains("Review profile: assertive");
+    }
+
+    @Test
+    void answersRepliesInItsOwnThreadsAndMentionsButNotOtherConversations() {
+        run(Mode.AUTO);
+        HostComment botComment = host.comments.stream().filter(HostComment::isInline).findFirst().orElseThrow();
+        host.files.put("c1:" + JAVA, "line\n".repeat(30));
+
+        HostComment question = host.addUserComment("Why is this a security problem?", JAVA, 13, botComment.id());
+        conversation.handle(host, event(question), BotCommand.parse(question.body(), "@reviewbot", "@reviewbot review"));
+        assertThat(host.replies).singleElement().satisfies(r ->
+                assertThat(r).startsWith("Because `id` is concatenated").contains("<!-- reviewbot:reply -->"));
+        assertThat(host.replyTargets).containsExactly(botComment.id());
+        assertThat(chatPrompts.peek()).contains("Why is this a security problem?", "reviewbot (you)",
+                "SQL injection through the id parameter", "Diff of " + JAVA, JAVA + " (lines 1-30");
+
+        HostComment humanThread = host.addUserComment("Can we rename this?", JAVA, 12, null);
+        HostComment humanReply = host.addUserComment("Sure", JAVA, 12, humanThread.id());
+        conversation.handle(host, event(humanReply), BotCommand.NONE);
+        assertThat(host.replies).hasSize(1);
+
+        HostComment mention = host.addUserComment("@reviewbot why is the risk high?", null, null, null);
+        conversation.handle(host, event(mention), BotCommand.parse(mention.body(), "@reviewbot", null));
+        assertThat(host.replies).hasSize(2);
+        assertThat(host.replies.getLast()).startsWith("> @reviewbot why is the risk high?\n\nBecause");
+        assertThat(chatPrompts).last().satisfies(p -> assertThat(p).contains("Your latest review summary", "Adds a raw SQL lookup"));
+    }
+
+    @Test
+    void helpResolveAndSummaryCommandsReply() {
+        HostComment help = host.addUserComment("@reviewbot help", null, null, null);
+        conversation.handle(host, event(help), BotCommand.HELP);
+        assertThat(host.replies.getLast()).contains("| `@reviewbot full review` |", "<!-- reviewbot:reply -->");
+
+        host.resolved = 3;
+        conversation.handle(host, event(host.addUserComment("@reviewbot resolve", null, null, null)), BotCommand.RESOLVE);
+        assertThat(host.replies.getLast()).contains("Resolved 3 review thread(s).");
+
+        conversation.handle(host, event(host.addUserComment("@reviewbot summary", null, null, null)), BotCommand.SUMMARY);
+        assertThat(host.descriptions).hasSize(1);
+        assertThat(host.replies.getLast()).contains("Updated the summary in the pull request description.");
+    }
+
+    @Test
+    void descriptionPlaceholderIsReplaced() {
+        String section = formatter.descriptionSection(new PrSummary("o", List.of(), "low", "", "m",
+                List.of(new PrSummary.Highlight("tests", "More tests.")), "", 1, 5));
+        String applied = formatter.applyDescription("Intro\n\n@reviewbot summary\n\nOutro", section);
+        assertThat(applied).startsWith("Intro\n\n<!-- reviewbot:description-start -->").endsWith("-->\n\nOutro")
+                .contains("- **Tests**\n  - More tests.");
+        String again = formatter.applyDescription(applied, section.replace("More tests.", "Even more tests."));
+        assertThat(again).contains("Even more tests.").doesNotContain("  - More tests.");
+        assertThat(CommentFormatter.withoutDescriptionSection(again)).isEqualTo("Intro\n\n\n\nOutro");
+    }
+
+    private PullRequestInfo withDescriptionAndTitle(String description, String title) {
+        PullRequestInfo p = host.pr;
+        return new PullRequestInfo(p.owner(), p.repo(), p.number(), title, description, p.author(), p.state(), p.draft(),
+                p.sourceBranch(), p.sourceCommit(), p.destinationBranch(), p.destinationCommit());
+    }
+}

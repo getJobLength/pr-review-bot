@@ -5,6 +5,7 @@ import dev.reviewbot.host.HostComment;
 import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.PullRequestHost;
 import dev.reviewbot.host.PullRequestInfo;
+import dev.reviewbot.review.Markers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -61,6 +62,40 @@ public class BitbucketHost implements PullRequestHost {
     @Override
     public void updateComment(PrRef ref, long commentId, String markdown) {
         client.updateComment(ref.owner(), ref.repo(), ref.number(), commentId, markdown);
+    }
+
+    @Override
+    public long replyToComment(PrRef ref, HostComment threadRoot, String markdown) {
+        return client.createReply(ref.owner(), ref.repo(), ref.number(), threadRoot.id(), markdown);
+    }
+
+    @Override
+    public Optional<String> getIncrementalDiff(PrRef ref, String fromCommit, String toCommit) {
+        return client.getCommitRangeDiff(ref.owner(), ref.repo(), fromCommit, toCommit);
+    }
+
+    @Override
+    public boolean updateDescription(PrRef ref, PullRequestInfo pr, String description) {
+        client.updateDescription(ref.owner(), ref.repo(), ref.number(), pr.title(), description);
+        return true;
+    }
+
+    /** Resolves the bot's top-level inline finding comments (Bitbucket's comment resolve endpoint). */
+    @Override
+    public int resolveBotComments(PrRef ref) {
+        int resolved = 0;
+        for (HostComment c : listComments(ref)) {
+            if (c.deleted() || !c.isInline() || c.parentId() != null || Markers.findingFingerprint(c.body()).isEmpty()) {
+                continue;
+            }
+            try {
+                client.resolveComment(ref.owner(), ref.repo(), ref.number(), c.id());
+                resolved++;
+            } catch (RuntimeException e) {
+                log.debug("Resolving comment {} on {} failed (maybe already resolved): {}", c.id(), ref, e.getMessage());
+            }
+        }
+        return resolved;
     }
 
     @Override

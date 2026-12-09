@@ -41,6 +41,35 @@ class GitHubWebhookTest {
     @MockitoBean
     ReviewEngine engine;
 
+    @MockitoBean
+    dev.reviewbot.review.ConversationService conversation;
+
+    @Test
+    void commandsQuestionsAndThreadRepliesGoToTheConversationService() throws Exception {
+        String pause = """
+                {"action":"created","repository":{"name":"app","owner":{"login":"octo"}},
+                 "issue":{"number":20,"pull_request":{"url":"x"}},
+                 "comment":{"id":501,"body":"@reviewbot pause","user":{"type":"User","login":"dana"}}}
+                """;
+        send("issue_comment", pause, true).andExpect(jsonPath("$.reason").value("pause scheduled"));
+        verify(conversation, timeout(5000)).handle(any(), argThat(e -> e.commentId() == 501 && !e.inline()),
+                eq(dev.reviewbot.review.BotCommand.PAUSE));
+
+        String threadReply = """
+                {"action":"created","repository":{"name":"app","owner":{"login":"octo"}},
+                 "pull_request":{"number":21,"head":{"sha":"s21"}},
+                 "comment":{"id":601,"in_reply_to_id":600,"body":"Is this really a bug?","user":{"type":"User","login":"dana"}}}
+                """;
+        send("pull_request_review_comment", threadReply, true).andExpect(jsonPath("$.status").value("accepted"));
+        verify(conversation, timeout(5000)).handle(any(),
+                argThat(e -> e.commentId() == 601 && e.parentId() == 600L && e.inline() && e.author().equals("dana")),
+                eq(dev.reviewbot.review.BotCommand.NONE));
+
+        String chatter = pause.replace("@reviewbot pause", "Looks good to me").replace("501", "502");
+        send("issue_comment", chatter, true).andExpect(jsonPath("$.status").value("ignored"));
+        verify(engine, after(300).never()).run(any(), eq(new PrRef("octo", "app", 20)), any());
+    }
+
     @BeforeEach
     void stubEngine() {
         when(engine.run(any(), any(), any())).thenReturn(ReviewOutcome.skipped(
@@ -100,7 +129,7 @@ class GitHubWebhookTest {
                  "comment":{"body":"Please @ReviewBot review again","user":{"type":"User"}}}
                 """;
         send("issue_comment", comment, true).andExpect(jsonPath("$.status").value("accepted"));
-        verify(engine, timeout(5000)).run(any(), eq(new PrRef("octo", "app", 8)), eq(new ReviewEngine.Options(true, false)));
+        verify(engine, timeout(5000)).run(any(), eq(new PrRef("octo", "app", 8)), eq(new ReviewEngine.Options(ReviewEngine.Mode.REVIEW, false)));
 
         String onIssue = comment.replace("\"pull_request\":{\"url\":\"x\"}", "\"title\":\"bug\"").replace("\"number\":8", "\"number\":9");
         send("issue_comment", onIssue, true).andExpect(jsonPath("$.status").value("ignored"));
@@ -113,7 +142,7 @@ class GitHubWebhookTest {
                  "comment":{"body":"@reviewbot review","user":{"type":"User"}}}
                 """;
         send("pull_request_review_comment", reviewComment, true).andExpect(jsonPath("$.status").value("accepted"));
-        verify(engine, timeout(5000)).run(any(), eq(new PrRef("octo", "app", 11)), eq(new ReviewEngine.Options(true, false)));
+        verify(engine, timeout(5000)).run(any(), eq(new PrRef("octo", "app", 11)), eq(new ReviewEngine.Options(ReviewEngine.Mode.REVIEW, false)));
     }
 
     @Test

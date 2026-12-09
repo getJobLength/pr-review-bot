@@ -7,14 +7,21 @@ OpenRouter, Azure OpenAI and vLLM).
 
 On every new or updated pull request it:
 
-1. fetches the PR, its diff and codebase context (full contents of changed files, repo guidelines, and related usages
-   through the platform's code search),
-2. asks one or more models for a **summary** (overview, file walkthrough table, risk level) and for **findings**
-   (path, line, severity, category, explanation, optional suggested code),
-3. checks that each finding points at a line in the diff (moving it to the nearest changed line or dropping it),
-   filters by severity and caps the number of comments,
-4. posts **one summary comment** (updated in place on later runs) and **inline comments** with suggestions. On GitHub
-   the inline comments arrive together as one pull-request review, and an optional **check run** shows the result.
+1. fetches the PR, its diff (after the first review: **only the commits pushed since the last review**) and codebase
+   context (full contents of changed files, repo guidelines, path-specific instructions, and related usages through
+   the platform's code search),
+2. asks one or more models for a **summary** (walkthrough, changes grouped by file cohort, sequence diagram, review
+   effort estimate, risk, release-note highlights) and for **findings** (path, line, severity, category, explanation,
+   optional suggested code),
+3. checks that each finding points at a line in the diff (moving it to the nearest changed line), and sorts findings
+   into **actionable inline comments**, **nitpicks** and **outside-diff remarks**,
+4. posts **one summary comment** (updated in place on later runs), **inline comments** with one-click suggestions and a
+   "prompt for AI agents", and writes a **"Summary by AI review"** section into the PR description. On GitHub the
+   inline comments arrive together as one pull-request review, and an optional **check run** shows the result.
+
+You can talk to it in the PR: reply in one of its threads to ask a question or push back, mention it with a question
+(`@reviewbot why is this unsafe?`), or use commands such as `@reviewbot full review`, `@reviewbot pause` and
+`@reviewbot resolve` (see [Conversations and commands](#conversations-and-commands)).
 
 Tech: Java 21, Spring Boot 3.5, Maven (wrapper included), the official `anthropic-java` and `openai-java` SDKs,
 Jackson, and virtual threads for parallel model calls.
@@ -85,7 +92,7 @@ Behaviour per event:
 |---|---|
 | `pullrequest:created` | Review, unless the PR is a draft (`review.skip-drafts`) |
 | `pullrequest:updated` | Review, unless that source commit was already reviewed (title or description edits don't trigger a new review) |
-| `pullrequest:comment_created` | Forced re-run when the comment contains `@reviewbot review` (`review.trigger-phrase`, case-insensitive). The bot's own comments are ignored. |
+| `pullrequest:comment_created` | Commands (`@reviewbot review`, `full review`, `pause`, ...), questions mentioning the bot, and replies in the bot's threads (see [Conversations and commands](#conversations-and-commands)). The bot's own comments are ignored. |
 
 At most one review per PR runs at a time. A request that arrives during a review runs right after it.
 
@@ -117,7 +124,7 @@ Events: **Pull request**, **Issue comment**, **Pull request review comment**. We
 |---|---|
 | `pull_request` `opened`, `reopened`, `ready_for_review` | Review, unless the PR is a draft (`review.skip-drafts`) |
 | `pull_request` `synchronize` (new commits) | Review, unless that head commit was already reviewed |
-| `issue_comment` / `pull_request_review_comment` `created` | Forced re-run when the comment contains `@reviewbot review`; comments by bots are ignored |
+| `issue_comment` / `pull_request_review_comment` `created` | Commands, questions mentioning the bot, and replies in the bot's threads (see [Conversations and commands](#conversations-and-commands)); comments by bots are ignored |
 
 The App authenticates with a short-lived RS256 JWT, exchanges it for an installation token per repository and caches
 the token until shortly before it expires. For GitHub Enterprise Server set `GITHUB_API_URL=https://HOST/api/v3`.
@@ -199,8 +206,17 @@ Summaries and findings have separate provider settings. A cheap fast model can w
 
 | Key | Default | Meaning |
 |---|---|---|
-| `review.min-severity` | `minor` | `critical` \| `major` \| `minor` \| `nit` |
+| `review.min-severity` | `nit` | Findings below this are dropped: `critical` \| `major` \| `minor` \| `nit` |
+| `review.inline-min-severity` | `minor` | Findings at or above this become inline comments; lower ones are listed as nitpicks in the summary |
 | `review.max-comments` | `25` | Cap on inline comments per run (most severe first) |
+| `review.max-nitpicks` | `30` | Cap on nitpicks listed in the summary |
+| `review.profile` | `chill` | `chill`: clear problems only; `assertive`: also naming, tests, docs and style (repos can override) |
+| `review.incremental` | `true` | After the first review, review only the commits pushed since the last review |
+| `review.mention` | `@reviewbot` | How people address the bot in comments |
+| `summary.update-description` | `true` | Write the "Summary by AI review" section into the PR description |
+| `summary.sequence-diagrams` | `true` | Ask for a Mermaid sequence diagram (rendered on GitHub only) |
+| `chat.enabled` | `true` | Answer questions in the bot's threads and when mentioned |
+| `chat.providers` | review providers | Providers for answers, tried in order |
 | `review.max-diff-tokens-per-batch` | `24000` | Files are batched by this budget and batches run in parallel. Bigger files are truncated |
 | `review.line-snap-distance` | `5` | A finding on a line outside the diff moves to the nearest changed line within this distance; otherwise it is dropped |
 | `review.ignore` | lockfiles, minified, maps, build output, generated, images, archives | Glob list; replaces the built-in list when set |
@@ -216,17 +232,47 @@ Put a `.reviewbot.yml` and/or `REVIEWBOT.md` in the repository:
 
 ```yaml
 # .reviewbot.yml
+profile: assertive                  # or chill (default from review.profile)
 instructions: |
   We use constructor injection only; flag field injection.
   Public REST endpoints must validate input with Bean Validation.
 ignore:
   - "docs/**"
   - "**/*.snap"
+path_instructions:                  # extra rules for matching files (glob)
+  - path: "src/main/java/**/*Controller.java"
+    instructions: Check authorization and input validation on every endpoint.
+  - path: "**/*Test.java"
+    instructions: Tests must not sleep; use Awaitility.
+auto_review:                        # when automatic reviews run (commands always work)
+  enabled: true
+  base_branches: ["main", "release/.*"]   # regular expressions; empty = all
+  ignore_title_keywords: ["WIP", "DO NOT REVIEW"]
 ```
 
-`REVIEWBOT.md` is used verbatim as instructions. Both files are read from the PR's **destination** commit, so a pull
-request cannot change the rules it is reviewed against. The prompts also tell the models to treat PR content as
-untrusted data.
+The keys may also sit under a `reviews:` section. `REVIEWBOT.md` is used verbatim as instructions. Both files are read
+from the PR's **destination** commit, so a pull request cannot change the rules it is reviewed against. The prompts
+also tell the models to treat PR content as untrusted data.
+
+### Conversations and commands
+
+Comment on the pull request (or in a review thread) mentioning the bot:
+
+| Comment | What happens |
+|---|---|
+| `@reviewbot review` | Reviews the commits since the last review (everything if nothing is new) |
+| `@reviewbot full review` | Reviews all changes from scratch |
+| `@reviewbot pause` / `@reviewbot resume` | Stops or restarts automatic reviews on this PR (stored in the summary comment) |
+| `@reviewbot summary` | Regenerates the "Summary by AI review" section in the PR description |
+| `@reviewbot resolve` | Resolves the bot's open review threads |
+| `@reviewbot help` | Lists the commands |
+| `@reviewbot <question>` | Answers using the diff, the latest review and the PR |
+| any reply in a bot thread | Answers in the thread, with the file's diff and surrounding code as context |
+| `@reviewbot ignore` in the PR description | No automatic reviews for this PR |
+| `@reviewbot summary` in the PR description | Marks where the summary section goes (otherwise it is appended) |
+
+Quoted text and code in a comment are not treated as commands. The bot's own comments carry hidden markers, so it never
+answers itself.
 
 ---
 
@@ -291,14 +337,17 @@ reviews with a fake model against mocked Bitbucket and GitHub APIs.
 
 - **Embeddings index** (Greptile-style): index the repository (chunks + embeddings, maybe a code graph) per default
   branch, keep it current on push webhooks, and retrieve semantically related code through a `ContextProvider`.
-- **Incremental reviews**: on `pullrequest:updated`, review only the commits since the last reviewed commit (from the
-  summary marker), and resolve or update findings that were fixed.
-- **Replies to bot comments**: answer follow-up questions in inline threads and learn from "won't fix" replies.
+- **Learnings**: remember "won't fix" / "we do it this way" replies per repository (needs a small database) and feed
+  them into later reviews.
+- **Auto-resolve fixed findings**: on incremental reviews, resolve threads whose lines were changed and no longer have
+  the problem.
+- **Static analysis**: run linters (Checkstyle, PMD, ESLint, Semgrep, ...) and let the model triage their output.
+- **Generate docstrings / unit tests** commands that open a follow-up PR.
 - **Bitbucket Data Center / Server** support (REST 1.0 API, different auth and webhook formats).
 - **Code Insights reports**: publish findings as a Bitbucket Code Insights report with annotations, as an alternative
   to comments, and optionally a merge check.
-- Path-specific instructions in `.reviewbot.yml`, per-repo strategy overrides, cost and token accounting, persistent
-  state (database) for multi-instance deployments, a concurrency limit for model calls.
+- Per-repo strategy overrides, cost and token accounting, persistent state (database) for multi-instance deployments,
+  a concurrency limit for model calls.
 
 ## Known limitations
 
@@ -309,3 +358,6 @@ reviews with a fake model against mocked Bitbucket and GitHub APIs.
   into one-click "Commit suggestion" buttons (they replace only the commented line). If Bitbucket does not, they
   display as ordinary code blocks.
 - GitHub code search returns fragments without line numbers and only for the default branch.
+- Bitbucket does not render `<details>` or Mermaid, so the summary there uses plain sections and has no diagram.
+- After a force push, incremental diffs may include more than the new commits (GitHub compares from the merge base)
+  or be unavailable; the bot then reviews all changes.

@@ -2,6 +2,8 @@ package dev.reviewbot.review;
 
 import dev.reviewbot.host.HostRegistry;
 import dev.reviewbot.host.PrRef;
+import dev.reviewbot.review.ConversationService.CommentEvent;
+import dev.reviewbot.review.ReviewEngine.Mode;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -13,8 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Runs reviews asynchronously for webhook handlers of any platform. At most one review per pull request runs at a
- * time; a request arriving meanwhile is remembered and runs once the current one finishes.
+ * Runs reviews and comment commands asynchronously for webhook handlers of any platform. At most one review per pull
+ * request runs at a time; a request arriving meanwhile is remembered and runs once the current one finishes.
  */
 public class ReviewService {
 
@@ -24,6 +26,9 @@ public class ReviewService {
     private final ReviewEngine engine;
     private final HostRegistry hosts;
     private final ExecutorService executor;
+    private final ConversationService conversation;
+    private final String mention;
+    private final String triggerPhrase;
     private final Map<String, ReviewRequest> pending = new ConcurrentHashMap<>();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final Set<String> reviewedCommits = Collections.synchronizedSet(Collections.newSetFromMap(
@@ -34,17 +39,34 @@ public class ReviewService {
                 }
             }));
 
-    public ReviewService(ReviewEngine engine, HostRegistry hosts, ExecutorService executor) {
+    public ReviewService(ReviewEngine engine, HostRegistry hosts, ExecutorService executor,
+            ConversationService conversation, String mention, String triggerPhrase) {
         this.engine = engine;
         this.hosts = hosts;
         this.executor = executor;
+        this.conversation = conversation;
+        this.mention = mention == null || mention.isBlank() ? "@reviewbot" : mention;
+        this.triggerPhrase = triggerPhrase;
+    }
+
+    public ReviewService(ReviewEngine engine, HostRegistry hosts, ExecutorService executor) {
+        this(engine, hosts, executor, null, "@reviewbot", "@reviewbot review");
     }
 
     /**
      * @param sourceCommit head commit from the event, if known (used for "already reviewed" checks)
-     * @param force        review even if the commit was already reviewed (manual re-run)
+     * @param mode         {@link Mode#AUTO} for pushes, {@link Mode#REVIEW} / {@link Mode#FULL} for requests
      */
-    public record ReviewRequest(String platform, PrRef ref, String sourceCommit, boolean force, String reason) {
+    public record ReviewRequest(String platform, PrRef ref, String sourceCommit, Mode mode, String reason) {
+
+        public ReviewRequest(String platform, PrRef ref, String sourceCommit, boolean force, String reason) {
+            this(platform, ref, sourceCommit, force ? Mode.REVIEW : Mode.AUTO, reason);
+        }
+
+        public boolean force() {
+            return mode != Mode.AUTO;
+        }
+
         String key() {
             return platform + ":" + ref.key();
         }
@@ -66,12 +88,47 @@ public class ReviewService {
     public Decision submit(ReviewRequest request) {
         String key = request.key();
         if (!running.add(key)) {
-            pending.merge(key, request, (old, neu) -> neu.force() || !old.force() ? neu : old);
+            pending.merge(key, request, (old, neu) -> neu.mode().ordinal() >= old.mode().ordinal() ? neu : old);
             log.info("Review of {} already running; queued {} for afterwards", key, request.reason());
             return new Decision(true, "queued after the running review");
         }
         executor.execute(() -> runLoop(request));
         return new Decision(true, "review scheduled");
+    }
+
+    /**
+     * Handles a new comment: review commands are queued like reviews; questions and other commands are answered in
+     * the background. Comments written by the bot must be filtered out by the caller (or carry a bot marker).
+     */
+    public Decision handleComment(CommentEvent event) {
+        BotCommand command = BotCommand.parse(event.body(), mention, triggerPhrase);
+        switch (command) {
+            case REVIEW, FULL_REVIEW -> {
+                Mode mode = command == BotCommand.FULL_REVIEW ? Mode.FULL : Mode.REVIEW;
+                return submit(new ReviewRequest(event.platform(), event.ref(), "", mode,
+                        command == BotCommand.FULL_REVIEW ? "full review requested" : "review requested"));
+            }
+            case NONE -> {
+                if (conversation == null || event.parentId() == null) {
+                    return Decision.ignored("comment does not mention the bot");
+                }
+            }
+            default -> {
+                if (conversation == null) {
+                    return Decision.ignored("comment commands are not enabled");
+                }
+            }
+        }
+        executor.execute(() -> {
+            try {
+                conversation.handle(hosts.get(event.platform()), event, command);
+            } catch (RuntimeException e) {
+                log.error("Handling {} for comment {} on {} failed: {}", command, event.commentId(), event.ref().key(),
+                        e.getMessage(), e);
+            }
+        });
+        return new Decision(true, command == BotCommand.NONE ? "reply in a thread; answering if it is the bot's"
+                : command.name().toLowerCase(Locale.ROOT).replace('_', ' ') + " scheduled");
     }
 
     private void runLoop(ReviewRequest first) {
@@ -99,7 +156,10 @@ public class ReviewService {
     private void runOne(ReviewRequest request) {
         try {
             ReviewOutcome outcome = engine.run(hosts.get(request.platform()), request.ref(),
-                    new ReviewEngine.Options(request.force(), false));
+                    new ReviewEngine.Options(request.mode(), false));
+            if (outcome == null) {
+                return;
+            }
             reviewedCommits.add(commitKey(request.platform(), request.ref(), outcome.pr().sourceCommit()));
             if (outcome.isSkipped()) {
                 log.info("Review of {} skipped: {}", request.key(), outcome.skippedReason());

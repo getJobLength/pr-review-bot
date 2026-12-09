@@ -125,11 +125,15 @@ last one hour).
 ## 6. Try it
 
 - Open a pull request (or mark a draft *Ready for review*). Within a minute or two you should see:
-  - a summary comment on the conversation tab, edited in place on later pushes,
+  - a summary comment on the conversation tab (walkthrough, changes table, sequence diagram, effort estimate,
+    nitpicks, review details), edited in place on later pushes,
   - one review with inline comments, using ```` ```suggestion ```` blocks where the model proposed code,
+  - a "Summary by AI review" section added to the PR description,
   - an **AI review** check on the head commit.
-- Push new commits: the head commit is reviewed again. Commits that were already reviewed are skipped.
-- Comment `@reviewbot review` on the PR (or in a review thread) to force a re-run.
+- Push new commits: only the new commits are reviewed. Commits that were already reviewed are skipped.
+- Reply to one of the bot's comments with a question, or comment `@reviewbot <question>`, and it answers.
+- Comment `@reviewbot review`, `@reviewbot full review`, `@reviewbot pause`, `@reviewbot resume`,
+  `@reviewbot resolve` or `@reviewbot help` on the PR.
 - From the command line, without posting anything:
 
   ```bash
