@@ -21,6 +21,9 @@ public final class ReviewSchemas {
     public static final JsonSchema CHAT = new JsonSchema("chat_reply",
             "Submit the reply to the comment.", chatSchema());
 
+    public static final JsonSchema RESOLVED = new JsonSchema("fix_check",
+            "Submit whether the review comment has been addressed.", resolvedSchema());
+
     private ReviewSchemas() {}
 
     private static ObjectNode findingsSchema() {
@@ -81,6 +84,15 @@ public final class ReviewSchemas {
         p.set("effort_minutes", integer("Estimated minutes an experienced reviewer needs."));
         p.set("risk", enumOf("Overall risk of merging.", "low", "medium", "high"));
         p.set("risk_rationale", string("One sentence explaining the risk level."));
+        return root;
+    }
+
+    private static ObjectNode resolvedSchema() {
+        ObjectNode root = object("fixed", "explanation");
+        ObjectNode props = (ObjectNode) root.get("properties");
+        props.putObject("fixed").put("type", "boolean")
+                .put("description", "True only if the current code no longer has the problem the comment describes.");
+        props.set("explanation", string("One short sentence: what changed, or what is still wrong."));
         return root;
     }
 

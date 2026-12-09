@@ -46,6 +46,7 @@ public class ReviewEngine {
     private final ContextAssembler contextAssembler;
     private final ReviewPublisher publisher;
     private final ExecutorService executor;
+    private final AutoResolver autoResolver;
 
     public ReviewEngine(ReviewBotProperties properties, ReviewStrategies strategies,
             RepoGuidelinesLoader guidelinesLoader, ContextAssembler contextAssembler, ReviewPublisher publisher,
@@ -56,6 +57,7 @@ public class ReviewEngine {
         this.contextAssembler = contextAssembler;
         this.publisher = publisher;
         this.executor = executor;
+        this.autoResolver = new AutoResolver(properties, strategies, executor);
     }
 
     /**
@@ -111,10 +113,12 @@ public class ReviewEngine {
         List<FileDiff> allFiles = DiffParser.parse(host.getDiff(ref, pr));
         List<FileDiff> reviewFiles = allFiles;
         String scope = "all changes";
+        boolean incrementalReview = false;
         if (options.mode() != Mode.FULL && properties.review().incremental() && lastReviewed != null && !headReviewed) {
             Optional<List<FileDiff>> incremental = incrementalDiff(host, ref, lastReviewed, pr.sourceCommit());
             if (incremental.isPresent()) {
                 reviewFiles = incremental.get();
+                incrementalReview = true;
                 scope = "commits " + shortHash(lastReviewed) + ".." + shortHash(pr.sourceCommit()) + " (incremental)";
             }
         }
@@ -183,6 +187,15 @@ public class ReviewEngine {
 
         if (options.dryRun()) {
             return outcome;
+        }
+        if (incrementalReview) {
+            // Earlier comments on files the new commits touched: resolve the ones that are now fixed.
+            try {
+                outcome = outcome.withAutoResolved(autoResolver.run(host, new PrRef(pr.owner(), pr.repo(), pr.number()), pr,
+                        comments, reviewable));
+            } catch (RuntimeException e) {
+                log.warn("Auto-resolve failed for {}: {}", pr.key(), e.getMessage());
+            }
         }
         if (errors > 0 && errors == batches.size() && summary == null) {
             throw new IllegalStateException("Review of " + pr.key() + " failed completely; nothing posted");

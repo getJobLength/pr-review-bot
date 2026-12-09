@@ -12,6 +12,7 @@ import java.util.List;
  * @param notPostedInline actionable findings the host refused as inline comments
  * @param scope           what was reviewed, for example "all changes" or "commits abc123..def456"
  * @param filesReviewed   number of files sent to the reviewers
+ * @param autoResolved    earlier bot comments that newer commits fixed and that were resolved in this run
  */
 public record ReviewOutcome(
         PullRequestInfo pr,
@@ -28,7 +29,8 @@ public record ReviewOutcome(
         List<Finding> nitpicks,
         List<Finding> outsideDiff,
         String scope,
-        int filesReviewed) {
+        int filesReviewed,
+        int autoResolved) {
 
     public ReviewOutcome {
         findings = List.copyOf(findings);
@@ -36,6 +38,14 @@ public record ReviewOutcome(
         nitpicks = nitpicks == null ? List.of() : List.copyOf(nitpicks);
         outsideDiff = outsideDiff == null ? List.of() : List.copyOf(outsideDiff);
         scope = scope == null ? "" : scope;
+    }
+
+    public ReviewOutcome(PullRequestInfo pr, PrSummary summary, String summaryError, List<Finding> findings,
+            List<Finding> notPostedInline, int droppedFindings, int ignoredFiles, int reviewErrors, Severity minSeverity,
+            String reviewModels, String skippedReason, List<Finding> nitpicks, List<Finding> outsideDiff, String scope,
+            int filesReviewed) {
+        this(pr, summary, summaryError, findings, notPostedInline, droppedFindings, ignoredFiles, reviewErrors,
+                minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, 0);
     }
 
     public ReviewOutcome(PullRequestInfo pr, PrSummary summary, String summaryError, List<Finding> findings,
@@ -55,6 +65,11 @@ public record ReviewOutcome(
 
     public ReviewOutcome withNotPostedInline(List<Finding> notPosted) {
         return new ReviewOutcome(pr, summary, summaryError, findings, notPosted, droppedFindings, ignoredFiles,
-                reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed);
+                reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, autoResolved);
+    }
+
+    public ReviewOutcome withAutoResolved(int resolved) {
+        return new ReviewOutcome(pr, summary, summaryError, findings, notPostedInline, droppedFindings, ignoredFiles,
+                reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, resolved);
     }
 }

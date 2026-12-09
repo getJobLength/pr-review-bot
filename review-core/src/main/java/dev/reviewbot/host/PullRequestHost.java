@@ -63,6 +63,16 @@ public interface PullRequestHost {
     }
 
     /** Marks the bot's open inline comment threads as resolved; returns how many were resolved. */
+    /** Ids of the root comments of review threads that are already resolved (optional; empty if unknown). */
+    default java.util.Set<Long> resolvedThreadRoots(PrRef ref) {
+        return java.util.Set.of();
+    }
+
+    /** Marks the thread that starts with {@code root} as resolved. Returns false if the host cannot. */
+    default boolean resolveThread(PrRef ref, HostComment root) {
+        return false;
+    }
+
     default int resolveBotComments(PrRef ref) {
         return 0;
     }

@@ -186,35 +186,65 @@ public class GitHubHost implements PullRequestHost {
     /** Resolves the bot's unresolved review threads through the GraphQL API (REST has no endpoint for it). */
     @Override
     public int resolveBotComments(PrRef ref) {
+        int resolved = 0;
+        for (JsonNode thread : reviewThreads(ref)) {
+            String firstBody = thread.path("comments").path("nodes").path(0).path("body").asText("");
+            if (thread.path("isResolved").asBoolean(true) || Markers.findingFingerprint(firstBody).isEmpty()) {
+                continue;
+            }
+            if (resolveThreadId(ref, thread.path("id").asText())) {
+                resolved++;
+            }
+        }
+        return resolved;
+    }
+
+    @Override
+    public java.util.Set<Long> resolvedThreadRoots(PrRef ref) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (JsonNode thread : reviewThreads(ref)) {
+            if (thread.path("isResolved").asBoolean(false)) {
+                ids.add(thread.path("comments").path("nodes").path(0).path("databaseId").asLong());
+            }
+        }
+        return ids;
+    }
+
+    @Override
+    public boolean resolveThread(PrRef ref, HostComment root) {
+        for (JsonNode thread : reviewThreads(ref)) {
+            if (thread.path("comments").path("nodes").path(0).path("databaseId").asLong() == root.id()) {
+                return thread.path("isResolved").asBoolean(false) || resolveThreadId(ref, thread.path("id").asText());
+            }
+        }
+        return false;
+    }
+
+    private JsonNode reviewThreads(PrRef ref) {
         ObjectNode query = mapper.createObjectNode();
         query.put("query", """
                 query($owner: String!, $name: String!, $number: Int!) {
                   repository(owner: $owner, name: $name) {
                     pullRequest(number: $number) {
-                      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { body } } } }
+                      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId body } } } }
                     }
                   }
                 }""");
         query.putObject("variables").put("owner", ref.owner()).put("name", ref.repo()).put("number", ref.number());
-        JsonNode threads = graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads")
-                .path("nodes");
-        int resolved = 0;
-        for (JsonNode thread : threads) {
-            String firstBody = thread.path("comments").path("nodes").path(0).path("body").asText("");
-            if (thread.path("isResolved").asBoolean(true) || Markers.findingFingerprint(firstBody).isEmpty()) {
-                continue;
-            }
-            ObjectNode mutation = mapper.createObjectNode();
-            mutation.put("query", "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }");
-            mutation.putObject("variables").put("id", thread.path("id").asText());
-            try {
-                graphql(ref, mutation);
-                resolved++;
-            } catch (RuntimeException e) {
-                log.warn("Resolving thread {} on {} failed: {}", thread.path("id").asText(), ref, e.getMessage());
-            }
+        return graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads").path("nodes");
+    }
+
+    private boolean resolveThreadId(PrRef ref, String threadId) {
+        ObjectNode mutation = mapper.createObjectNode();
+        mutation.put("query", "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }");
+        mutation.putObject("variables").put("id", threadId);
+        try {
+            graphql(ref, mutation);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Resolving thread {} on {} failed: {}", threadId, ref, e.getMessage());
+            return false;
         }
-        return resolved;
     }
 
     private JsonNode graphql(PrRef ref, ObjectNode body) {
