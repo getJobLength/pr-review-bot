@@ -95,6 +95,7 @@ public class OpenAiLlmProvider implements LlmProvider {
         } catch (OpenAIException e) {
             throw new LlmException(name, 0, false, e.getMessage(), e);
         }
+        completion.usage().ifPresent(u -> UsageLedger.record(name, config.model(), u.promptTokens().orElse(0L), u.completionTokens().orElse(0L)));
         List<ChatCompletion.Choice> choices = completion.choices().orElse(List.of());
         if (choices.isEmpty()) {
             throw new LlmException(name, "no choices in response");

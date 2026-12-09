@@ -232,6 +232,13 @@ public class CommentFormatter {
             d.append("; summary by ").append(s.model());
         }
         d.append('\n');
+        if (!outcome.cost().route().isEmpty()) {
+            d.append("- **Model routing:** ").append(outcome.cost().route()).append('\n');
+        }
+        String cost = outcome.cost().describe();
+        if (!cost.isEmpty()) {
+            d.append("- **Cost:** ").append(cost).append('\n');
+        }
         sb.append(collapsible(rich, "\uD83D\uDCDC Review details", d.toString().stripTrailing()));
     }
 

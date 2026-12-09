@@ -71,7 +71,8 @@ public class AutoResolver {
         LlmProvider provider = strategies.resolveProvider();
         List<CompletableFuture<Boolean>> checks = new ArrayList<>();
         for (HostComment c : open) {
-            checks.add(CompletableFuture.supplyAsync(() -> check(host, ref, pr, provider, c, changed.get(c.inlinePath())), executor));
+            checks.add(CompletableFuture.supplyAsync(dev.reviewbot.llm.UsageLedger.propagate(
+                    () -> check(host, ref, pr, provider, c, changed.get(c.inlinePath()))), executor));
         }
         int resolved = 0;
         for (CompletableFuture<Boolean> check : checks) {

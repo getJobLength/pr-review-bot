@@ -89,6 +89,7 @@ class ConversationalReviewTest {
                     return M.readTree("{\"reply\":\"Because `id` is concatenated into the SQL string.\"}");
                 }
                 reviewPrompts.add(user);
+                dev.reviewbot.llm.UsageLedger.record("fake", "fake-model", 10_000, 1_000);
                 reviewSystems.add(system);
                 if (user.contains(EXTRA)) {
                     return M.readTree("""
@@ -124,7 +125,9 @@ class ConversationalReviewTest {
         Map<String, String> props = new HashMap<>(Map.of(
                 "reviewbot.providers.fake.type", "fake",
                 "reviewbot.review.providers", "fake",
-                "reviewbot.summary.providers", "fake"));
+                "reviewbot.summary.providers", "fake",
+                "reviewbot.cost.prices.[fake-model].input", "1",
+                "reviewbot.cost.prices.[fake-model].output", "10"));
         props.putAll(extra);
         ReviewBotProperties properties = TestSupport.properties(props);
         ProviderRegistry registry = new ProviderRegistry(properties, (name, config) -> model, d -> { });
@@ -164,7 +167,8 @@ class ConversationalReviewTest {
         assertThat(summary).contains("### Walkthrough", "Adds a raw SQL lookup.", "**Actionable comments posted: 1**",
                 "<summary>🧹 Nitpick comments (1)</summary>", "Outside diff range comments (1)",
                 "```mermaid\nsequenceDiagram", "Estimated review effort:** 🎯 3 (Moderate) | ⏱️ ~20 minutes",
-                "Review details", "**Reviewed:** all changes", "@reviewbot pause", "<!-- reviewbot:summary commit=c1 -->");
+                "Review details", "**Reviewed:** all changes",
+                "**Cost:** $0.0200 (10,000 input + 1,000 output tokens; fake-model)", "@reviewbot pause", "<!-- reviewbot:summary commit=c1 -->");
 
         assertThat(host.descriptions).singleElement().satisfies(d -> assertThat(d)
                 .startsWith("Original description.")

@@ -40,7 +40,8 @@ public class EnsembleReviewExecutor implements ReviewExecutor {
     @Override
     public List<Finding> review(String system, String user) {
         List<CompletableFuture<List<Finding>>> futures = providers.stream()
-                .map(p -> CompletableFuture.supplyAsync(() -> new ProviderReviewExecutor(p).review(system, user), executor))
+                .map(p -> CompletableFuture.supplyAsync(dev.reviewbot.llm.UsageLedger.propagate(
+                        () -> new ProviderReviewExecutor(p).review(system, user)), executor))
                 .toList();
         List<List<Finding>> results = new ArrayList<>();
         RuntimeException lastError = null;

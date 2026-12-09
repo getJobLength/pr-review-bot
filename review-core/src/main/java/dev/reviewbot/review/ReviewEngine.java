@@ -15,6 +15,7 @@ import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.PullRequestHost;
 import dev.reviewbot.host.PullRequestInfo;
 import dev.reviewbot.llm.LlmProvider;
+import dev.reviewbot.llm.UsageLedger;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -47,6 +48,7 @@ public class ReviewEngine {
     private final ReviewPublisher publisher;
     private final ExecutorService executor;
     private final AutoResolver autoResolver;
+    private final ModelRouter router;
 
     public ReviewEngine(ReviewBotProperties properties, ReviewStrategies strategies,
             RepoGuidelinesLoader guidelinesLoader, ContextAssembler contextAssembler, ReviewPublisher publisher,
@@ -58,6 +60,7 @@ public class ReviewEngine {
         this.publisher = publisher;
         this.executor = executor;
         this.autoResolver = new AutoResolver(properties, strategies, executor);
+        this.router = new ModelRouter(properties);
     }
 
     /**
@@ -137,26 +140,46 @@ public class ReviewEngine {
                 reviewable.size(), ignored);
 
         ReviewContext context = new ReviewContext(host, pr, allFiles, guidelines);
-        ReviewExecutor reviewer = strategies.reviewExecutor(guidelines);
+        List<FileBatcher.Batch> batches = FileBatcher.batch(reviewable, properties.review().maxDiffTokensPerBatch());
+        int estimatedTokens = batches.stream()
+                .mapToInt(b -> b.renderedDiff().length() / 4 + properties.context().maxContextTokens()).sum();
+        ModelRouter.Route route = router.route(reviewable, estimatedTokens, batches.size());
+        if (route.skip() != null) {
+            return skip(pr, route.skip());
+        }
+        if (!route.label().isEmpty()) {
+            log.info("{}: routed to {} ({})", pr.key(), route.providers().isEmpty()
+                    ? properties.review().providers() : route.providers(), route.label());
+        }
+        ReviewExecutor reviewer = strategies.reviewExecutor(guidelines, route.providers());
+        try (UsageLedger ledger = UsageLedger.open()) {
+            return review(host, pr, options, comments, guidelines, allFiles, filter, reviewable, ignored, scope, context,
+                    batches, reviewer, ledger, route.label(), incrementalReview);
+        }
+    }
+
+    private ReviewOutcome review(PullRequestHost host, PullRequestInfo pr, Options options, List<HostComment> comments,
+            RepoGuidelines guidelines, List<FileDiff> allFiles, PathFilter filter, List<FileDiff> reviewable, int ignored,
+            String scope, ReviewContext context, List<FileBatcher.Batch> batches, ReviewExecutor reviewer,
+            UsageLedger ledger, String routeLabel, boolean incrementalReview) {
 
         final List<FileDiff> summaryFiles = allFiles;
         CompletableFuture<PrSummary> summaryFuture = properties.summary().enabled()
-                ? CompletableFuture.supplyAsync(() -> summarize(pr, summaryFiles, filter), executor)
+                ? CompletableFuture.supplyAsync(UsageLedger.propagate(() -> summarize(pr, summaryFiles, filter)), executor)
                 : CompletableFuture.completedFuture(null);
 
-        List<FileBatcher.Batch> batches = FileBatcher.batch(reviewable, properties.review().maxDiffTokensPerBatch());
         String system = PromptBuilder.reviewSystem(guidelines, properties.review().profile());
         List<CompletableFuture<List<Finding>>> batchFutures = new ArrayList<>();
         for (int i = 0; i < batches.size(); i++) {
             FileBatcher.Batch batch = batches.get(i);
             int index = i + 1;
-            batchFutures.add(CompletableFuture.supplyAsync(() -> {
+            batchFutures.add(CompletableFuture.supplyAsync(UsageLedger.propagate(() -> {
                 String extra = contextAssembler.assemble(context, batch.files());
                 String pathRules = guidelines.instructionsFor(batch.files().stream().map(FileDiff::path).toList());
                 String user = PromptBuilder.reviewUser(pr, batch.renderedDiff(), extra, index, batches.size(), reviewable,
                         pathRules);
                 return reviewer.review(system, user);
-            }, executor));
+            }), executor));
         }
 
         List<Finding> raw = new ArrayList<>();
@@ -186,7 +209,7 @@ public class ReviewEngine {
                 selection.nitpicks(), selection.outsideDiff(), scope, reviewable.size());
 
         if (options.dryRun()) {
-            return outcome;
+            return outcome.withCost(CostReport.of(ledger.entries(), properties.cost(), routeLabel));
         }
         if (incrementalReview) {
             // Earlier comments on files the new commits touched: resolve the ones that are now fixed.
@@ -197,6 +220,8 @@ public class ReviewEngine {
                 log.warn("Auto-resolve failed for {}: {}", pr.key(), e.getMessage());
             }
         }
+        // After auto-resolve, so the cost includes its fix checks.
+        outcome = outcome.withCost(CostReport.of(ledger.entries(), properties.cost(), routeLabel));
         if (errors > 0 && errors == batches.size() && summary == null) {
             throw new IllegalStateException("Review of " + pr.key() + " failed completely; nothing posted");
         }

@@ -74,6 +74,8 @@ jobs:
           REVIEWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_API_URL: ${{ github.api_url }}
           REVIEWBOT_REVIEW_STRATEGY: single
+          # Small changes go to claude-sonnet-5-5, large or security-sensitive ones to claude-opus-5-5.
+          REVIEWBOT_ROUTING_ENABLED: 'true'
           REVIEWBOT_REVIEW_PROVIDERS: claude-opus
           ANTHROPIC_REVIEW_MODEL: claude-opus-5-5
           REVIEWBOT_SUMMARY_STRATEGY: single
