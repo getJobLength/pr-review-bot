@@ -161,7 +161,7 @@ public class ReviewEngine {
 
         final List<FileDiff> summaryFiles = allFiles;
         CompletableFuture<PrSummary> summaryFuture = properties.summary().enabled()
-                ? CompletableFuture.supplyAsync(() -> summarize(pr, summaryFiles, filter), executor)
+                ? CompletableFuture.supplyAsync(UsageLedger.propagate(() -> summarize(pr, summaryFiles, filter)), executor)
                 : CompletableFuture.completedFuture(null);
 
         String system = PromptBuilder.reviewSystem(guidelines, properties.review().profile());
@@ -169,13 +169,13 @@ public class ReviewEngine {
         for (int i = 0; i < batches.size(); i++) {
             FileBatcher.Batch batch = batches.get(i);
             int index = i + 1;
-            batchFutures.add(CompletableFuture.supplyAsync(() -> {
+            batchFutures.add(CompletableFuture.supplyAsync(UsageLedger.propagate(() -> {
                 String extra = contextAssembler.assemble(context, batch.files());
                 String pathRules = guidelines.instructionsFor(batch.files().stream().map(FileDiff::path).toList());
                 String user = PromptBuilder.reviewUser(pr, batch.renderedDiff(), extra, index, batches.size(), reviewable,
                         pathRules);
                 return reviewer.review(system, user);
-            }, executor));
+            }), executor));
         }
 
         List<Finding> raw = new ArrayList<>();

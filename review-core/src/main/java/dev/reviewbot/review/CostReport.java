@@ -37,7 +37,7 @@ public record CostReport(List<TokenUsage> usage, Double cost, Set<String> unpric
                 continue;
             }
             anyPriced = true;
-            total += (u.inputTokens() * price.input() + u.outputTokens() * price.output()) / 1_000_000d;
+            total += price.cost(u.inputTokens(), u.outputTokens());
         }
         return new CostReport(usage, anyPriced ? total : null, unpriced, route);
     }

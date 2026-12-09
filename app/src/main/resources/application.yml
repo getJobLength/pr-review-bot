@@ -92,7 +92,7 @@ reviewbot:
     prices:
       "[claude-opus-5-5]": {input: 4.00, output: 20.00}
       "[claude-sonnet-5-5]": {input: 2.00, output: 10.00}
-      "[claude-haiku-5-5]": {input: 0.10, output: 0.50}    # prompts up to 100K tokens; $0.50 / $2.50 above
+      "[claude-haiku-5-5]": {input: 0.10, output: 0.50, long-context-above: 100000, long-input: 0.50, long-output: 2.50}
       "[gpt-6.2-sol]": {input: 2.00, output: 10.00}
       "[gpt-6.2-astra]": {input: 8.00, output: 40.00}
     routing:

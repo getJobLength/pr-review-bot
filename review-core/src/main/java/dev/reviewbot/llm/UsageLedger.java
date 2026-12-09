@@ -7,14 +7,13 @@ import java.util.List;
 /**
  * Collects the token usage of every model call made while a review (or chat answer) runs.
  *
- * <p>The ledger is bound to the current thread with {@link #open()} and is inherited by threads started from it. The
- * review executor starts a new (virtual) thread per task, so batch, summary and ensemble calls all report into the
- * ledger of the review that started them. Providers call {@link #record} after each successful response; without an
- * open ledger the call is a no-op.
+ * <p>The ledger is bound to the current thread with {@link #open()}. Work handed to an executor must be wrapped with
+ * {@link #propagate} so that it reports into the ledger of the review that submitted it, whatever thread (pooled or
+ * not) runs it. Providers call {@link #record} after each successful response; without a ledger the call is a no-op.
  */
 public final class UsageLedger implements AutoCloseable {
 
-    private static final InheritableThreadLocal<UsageLedger> CURRENT = new InheritableThreadLocal<>();
+    private static final ThreadLocal<UsageLedger> CURRENT = new ThreadLocal<>();
 
     private final List<TokenUsage> entries = Collections.synchronizedList(new ArrayList<>());
     private final UsageLedger previous;
@@ -28,6 +27,24 @@ public final class UsageLedger implements AutoCloseable {
         UsageLedger ledger = new UsageLedger(CURRENT.get());
         CURRENT.set(ledger);
         return ledger;
+    }
+
+    /** Wraps a task so that it runs with the ledger that is current now (at submit time), then restores the thread. */
+    public static <T> java.util.function.Supplier<T> propagate(java.util.function.Supplier<T> task) {
+        UsageLedger captured = CURRENT.get();
+        return () -> {
+            UsageLedger before = CURRENT.get();
+            CURRENT.set(captured);
+            try {
+                return task.get();
+            } finally {
+                if (before == null) {
+                    CURRENT.remove();
+                } else {
+                    CURRENT.set(before);
+                }
+            }
+        };
     }
 
     /** Records one model call into the ledger of the current thread, if any. */

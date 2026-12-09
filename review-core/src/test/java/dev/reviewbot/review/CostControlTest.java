@@ -99,11 +99,15 @@ class CostControlTest {
     }
 
     @Test
-    void ledgerCollectsFromThreadsStartedByTheReview() throws Exception {
+    void ledgerCollectsFromTasksItWasPropagatedTo() throws Exception {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<TokenUsage> seen;
             try (UsageLedger ledger = UsageLedger.open()) {
-                CompletableFuture.runAsync(() -> UsageLedger.record("a", "m1", 5, 1), executor).join();
+                CompletableFuture.supplyAsync(UsageLedger.propagate(() -> {
+                    UsageLedger.record("a", "m1", 5, 1);
+                    return null;
+                }), executor).join();
+                CompletableFuture.runAsync(() -> UsageLedger.record("x", "not-propagated", 5, 1), executor).join();
                 UsageLedger.record("b", "m2", 7, 2);
                 seen = ledger.entries();
             }

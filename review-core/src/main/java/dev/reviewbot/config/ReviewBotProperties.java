@@ -119,7 +119,6 @@ public record ReviewBotProperties(
             @DefaultValue("3") int maxSearchResultsPerSymbol,
             @DefaultValue({".reviewbot.yml", "REVIEWBOT.md"}) List<String> guidelineFiles) {}
 
-    /** Retry policy for LLM calls (429 / 5xx / network errors). */
     /**
      * Cost tracking and control.
      *
@@ -151,8 +150,20 @@ public record ReviewBotProperties(
         }
     }
 
-    /** USD per million input and output tokens. */
-    public record Price(double input, double output) {}
+    /**
+     * USD per million input and output tokens. Some models charge more for long prompts: when a call's input exceeds
+     * {@code longContextAbove} tokens, {@code longInput} and {@code longOutput} apply to the whole call.
+     */
+    public record Price(double input, double output, Long longContextAbove, Double longInput, Double longOutput) {
+
+        /** USD for one call. */
+        public double cost(long inputTokens, long outputTokens) {
+            boolean longContext = longContextAbove != null && inputTokens > longContextAbove;
+            double in = longContext && longInput != null ? longInput : input;
+            double out = longContext && longOutput != null ? longOutput : output;
+            return (inputTokens * in + outputTokens * out) / 1_000_000d;
+        }
+    }
 
     /**
      * Model routing by pull request size and risk. Disabled by default: then {@code review.providers} review everything.
@@ -178,6 +189,7 @@ public record ReviewBotProperties(
         }
     }
 
+    /** Retry policy for LLM calls (429 / 5xx / network errors). */
     public record Retry(
             @DefaultValue("4") int maxAttempts,
             @DefaultValue("2s") Duration initialBackoff,

@@ -76,19 +76,30 @@ public final class ModelRouter {
         return route.providers().isEmpty() ? properties.review().providers() : route.providers();
     }
 
-    /** Estimated USD for one review with these providers (every provider sees every batch), or null if unpriced. */
+    /**
+     * Estimated USD for one review with these providers, or null if a provider is unknown or unpriced. Following
+     * {@code review.strategy}: {@code single} and {@code fallback} normally run only the first provider;
+     * {@code ensemble} runs all of them plus the judge.
+     */
     Double estimate(List<String> providerNames, int inputTokens, int batches) {
+        List<String> running = new java.util.ArrayList<>(providerNames);
+        String strategy = properties.review().strategy() == null ? "single" : properties.review().strategy().strip();
+        if (!"ensemble".equalsIgnoreCase(strategy)) {
+            running = running.isEmpty() ? running : List.of(running.getFirst());
+        } else if (properties.review().judge() != null && !properties.review().judge().isBlank()) {
+            running.add(properties.review().judge());
+        }
         double total = 0;
-        for (String name : providerNames) {
+        for (String name : running) {
             ReviewBotProperties.Provider p = properties.providers().get(name);
             if (p == null) {
-                continue;
+                return null;
             }
             ReviewBotProperties.Price price = properties.cost().priceOf(p.model()).orElse(null);
             if (price == null) {
                 return null;
             }
-            total += (inputTokens * price.input() + (double) batches * ESTIMATED_OUTPUT_TOKENS_PER_BATCH * price.output()) / 1_000_000d;
+            total += price.cost(inputTokens, (long) batches * ESTIMATED_OUTPUT_TOKENS_PER_BATCH);
         }
         return total;
     }
