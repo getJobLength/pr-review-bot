@@ -51,6 +51,11 @@ reviewbot:
       model: ${ANTHROPIC_REVIEW_MODEL:claude-opus-5-5}
       api-key: ${ANTHROPIC_API_KEY:}
       max-tokens: 16000
+    claude-sonnet:
+      type: anthropic
+      model: ${ANTHROPIC_SMALL_MODEL:claude-sonnet-5-5}
+      api-key: ${ANTHROPIC_API_KEY:}
+      max-tokens: 16000
     claude-haiku:
       type: anthropic
       model: ${ANTHROPIC_SUMMARY_MODEL:claude-haiku-5-5}
@@ -76,6 +81,27 @@ reviewbot:
     judge: ${REVIEWBOT_REVIEW_JUDGE:}
     min-severity: ${REVIEWBOT_MIN_SEVERITY:nit}
     max-comments: ${REVIEWBOT_MAX_COMMENTS:25}
+
+  # Token usage is recorded from every model response; the cost shows in the summary's review details.
+  cost:
+    max-per-review: ${REVIEWBOT_MAX_COST_PER_REVIEW:}   # USD; empty = no budget
+    # USD per million tokens (standard tier, no caching or batch discounts), checked 2026-12-09:
+    #   Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
+    #   OpenAI:    https://developers.openai.com/api/docs/pricing
+    # A model id also matches a longer id that starts with it (for example dated snapshots).
+    prices:
+      "[claude-opus-5-5]": {input: 4.00, output: 20.00}
+      "[claude-sonnet-5-5]": {input: 2.00, output: 10.00}
+      "[claude-haiku-5-5]": {input: 0.10, output: 0.50}    # prompts up to 100K tokens; $0.50 / $2.50 above
+      "[gpt-6.2-sol]": {input: 2.00, output: 10.00}
+      "[gpt-6.2-astra]": {input: 8.00, output: 40.00}
+    routing:
+      enabled: ${REVIEWBOT_ROUTING_ENABLED:false}
+      small-max-lines: ${REVIEWBOT_ROUTING_SMALL_MAX_LINES:150}
+      small-providers: ${REVIEWBOT_ROUTING_SMALL_PROVIDERS:claude-sonnet}
+      large-min-lines: ${REVIEWBOT_ROUTING_LARGE_MIN_LINES:800}
+      large-providers: ${REVIEWBOT_ROUTING_LARGE_PROVIDERS:claude-opus}
+      risky-paths: ${REVIEWBOT_ROUTING_RISKY_PATHS:**/security/**,**/auth/**,**/*Auth*.java,**/*Security*.java,**/*Crypto*.java,**/db/migration/**}
 
   summary:
     strategy: ${REVIEWBOT_SUMMARY_STRATEGY:single}

@@ -15,6 +15,7 @@ import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.PullRequestHost;
 import dev.reviewbot.host.PullRequestInfo;
 import dev.reviewbot.llm.LlmProvider;
+import dev.reviewbot.llm.UsageLedger;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ public class ReviewEngine {
     private final ContextAssembler contextAssembler;
     private final ReviewPublisher publisher;
     private final ExecutorService executor;
+    private final ModelRouter router;
 
     public ReviewEngine(ReviewBotProperties properties, ReviewStrategies strategies,
             RepoGuidelinesLoader guidelinesLoader, ContextAssembler contextAssembler, ReviewPublisher publisher,
@@ -56,6 +58,7 @@ public class ReviewEngine {
         this.contextAssembler = contextAssembler;
         this.publisher = publisher;
         this.executor = executor;
+        this.router = new ModelRouter(properties);
     }
 
     /**
@@ -133,14 +136,34 @@ public class ReviewEngine {
                 reviewable.size(), ignored);
 
         ReviewContext context = new ReviewContext(host, pr, allFiles, guidelines);
-        ReviewExecutor reviewer = strategies.reviewExecutor(guidelines);
+        List<FileBatcher.Batch> batches = FileBatcher.batch(reviewable, properties.review().maxDiffTokensPerBatch());
+        int estimatedTokens = batches.stream()
+                .mapToInt(b -> b.renderedDiff().length() / 4 + properties.context().maxContextTokens()).sum();
+        ModelRouter.Route route = router.route(reviewable, estimatedTokens, batches.size());
+        if (route.skip() != null) {
+            return skip(pr, route.skip());
+        }
+        if (!route.label().isEmpty()) {
+            log.info("{}: routed to {} ({})", pr.key(), route.providers().isEmpty()
+                    ? properties.review().providers() : route.providers(), route.label());
+        }
+        ReviewExecutor reviewer = strategies.reviewExecutor(guidelines, route.providers());
+        try (UsageLedger ledger = UsageLedger.open()) {
+            return review(host, pr, options, comments, guidelines, allFiles, filter, reviewable, ignored, scope, context,
+                    batches, reviewer, ledger, route.label());
+        }
+    }
+
+    private ReviewOutcome review(PullRequestHost host, PullRequestInfo pr, Options options, List<HostComment> comments,
+            RepoGuidelines guidelines, List<FileDiff> allFiles, PathFilter filter, List<FileDiff> reviewable, int ignored,
+            String scope, ReviewContext context, List<FileBatcher.Batch> batches, ReviewExecutor reviewer,
+            UsageLedger ledger, String routeLabel) {
 
         final List<FileDiff> summaryFiles = allFiles;
         CompletableFuture<PrSummary> summaryFuture = properties.summary().enabled()
                 ? CompletableFuture.supplyAsync(() -> summarize(pr, summaryFiles, filter), executor)
                 : CompletableFuture.completedFuture(null);
 
-        List<FileBatcher.Batch> batches = FileBatcher.batch(reviewable, properties.review().maxDiffTokensPerBatch());
         String system = PromptBuilder.reviewSystem(guidelines, properties.review().profile());
         List<CompletableFuture<List<Finding>>> batchFutures = new ArrayList<>();
         for (int i = 0; i < batches.size(); i++) {
@@ -179,7 +202,8 @@ public class ReviewEngine {
                 allFiles.stream().filter(f -> !filter.isIgnored(f.path()) && !f.binary()).toList());
         ReviewOutcome outcome = new ReviewOutcome(pr, summary, summaryError, selection.inline(), List.of(),
                 selection.dropped(), ignored, errors, properties.review().minSeverity(), reviewer.describe(), null,
-                selection.nitpicks(), selection.outsideDiff(), scope, reviewable.size());
+                selection.nitpicks(), selection.outsideDiff(), scope, reviewable.size(),
+                CostReport.of(ledger.entries(), properties.cost(), routeLabel));
 
         if (options.dryRun()) {
             return outcome;

@@ -83,6 +83,9 @@ public class AnthropicLlmProvider implements LlmProvider {
         } catch (AnthropicException e) {
             throw new LlmException(name, 0, false, e.getMessage(), e);
         }
+        UsageLedger.record(name, config.model(), message.usage().inputTokens()
+                + message.usage().cacheCreationInputTokens().orElse(0L) + message.usage().cacheReadInputTokens().orElse(0L),
+                message.usage().outputTokens());
         if (message.stopReason().map(StopReason.MAX_TOKENS::equals).orElse(false)) {
             throw new LlmException(name, "output hit max-tokens (" + config.maxTokens() + "); raise reviewbot.providers." + name + ".max-tokens");
         }
