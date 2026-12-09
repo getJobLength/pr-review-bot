@@ -175,7 +175,7 @@ reviewbot:
 
 | `type` | How structured output is obtained |
 |---|---|
-| `anthropic` | Messages API with one tool whose `input_schema` is the requested schema and a forced `tool_choice`, so the tool input is the JSON answer |
+| `anthropic` | Messages API with one tool whose `input_schema` is the requested schema, `tool_choice: auto` and an instruction to call it (current models reject a forced `tool_choice`), so the tool input is the JSON answer |
 | `openai` | Chat Completions with `response_format: json_schema` (`strict` configurable) |
 | `openai-compatible` | Same client with a custom `base-url`. Set `response-format: json_object` or `prompt` for servers that don't support JSON schema (many local Ollama models) |
 
@@ -186,7 +186,9 @@ OpenAI-compatible endpoint.
 
 Providers are created on first use, so only the ones you reference need an API key. Every call is retried with
 exponential backoff and jitter on 408/409/429/5xx and network errors (`reviewbot.retry.*`). The SDKs' own retries are
-turned off.
+turned off. On accounts with low rate limits, set `max-concurrent` on a provider (for the built-in Claude providers,
+`ANTHROPIC_MAX_CONCURRENT`): a large pull request is split into many batches that otherwise all start at once. Calls
+beyond the limit wait for a free slot; a call waiting to be retried does not hold one.
 
 ### Strategies
 

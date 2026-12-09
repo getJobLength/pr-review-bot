@@ -41,7 +41,9 @@ public record ReviewBotProperties(
             @DefaultValue("json_schema") String responseFormat,
             /* openai / openai-compatible only: request strict schema adherence. */
             @DefaultValue("true") boolean strict,
-            @DefaultValue("180s") Duration timeout) {
+            @DefaultValue("180s") Duration timeout,
+            /* Most calls to this provider at once (others wait); 0 means no limit. */
+            @DefaultValue("0") int maxConcurrent) {
 
         @Override
         public String toString() {

@@ -51,16 +51,20 @@ reviewbot:
       model: ${ANTHROPIC_REVIEW_MODEL:claude-opus-5-5}
       api-key: ${ANTHROPIC_API_KEY:}
       max-tokens: 16000
+      # Most calls at once (large pull requests are split into many batches); 0 = no limit.
+      max-concurrent: ${ANTHROPIC_MAX_CONCURRENT:0}
     claude-sonnet:
       type: anthropic
       model: ${ANTHROPIC_SMALL_MODEL:claude-sonnet-5-5}
       api-key: ${ANTHROPIC_API_KEY:}
       max-tokens: 16000
+      max-concurrent: ${ANTHROPIC_MAX_CONCURRENT:0}
     claude-haiku:
       type: anthropic
       model: ${ANTHROPIC_SUMMARY_MODEL:claude-haiku-5-5}
       api-key: ${ANTHROPIC_API_KEY:}
       max-tokens: 4000
+      max-concurrent: ${ANTHROPIC_MAX_CONCURRENT:0}
     gpt:
       type: openai
       # Confirm exact model IDs at https://platform.openai.com/docs/models

@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Named providers from {@code reviewbot.providers}, created lazily (so unused providers need no API key) and wrapped
- * with retries.
+ * with retries and, when {@code max-concurrent} is set, a limit on calls in flight.
  */
 public class ProviderRegistry {
 
@@ -30,7 +30,8 @@ public class ProviderRegistry {
             if (config == null) {
                 throw new IllegalStateException("Unknown provider '" + n + "'; configured: " + configs.keySet());
             }
-            return new RetryingLlmProvider(factory.create(n, config), retry, sleeper);
+            LlmProvider limited = ConcurrencyLimitedLlmProvider.limit(factory.create(n, config), config.maxConcurrent());
+            return new RetryingLlmProvider(limited, retry, sleeper);
         });
     }
 
