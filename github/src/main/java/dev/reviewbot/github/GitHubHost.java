@@ -332,10 +332,12 @@ public class GitHubHost implements PullRequestHost {
         body.put("conclusion", conclusion(outcome));
         ObjectNode output = body.putObject("output");
         long critical = outcome.findings().stream().filter(f -> f.severity() == Severity.CRITICAL).count();
+        String findingsTitle = outcome.findings().isEmpty() ? "No issues found"
+                : outcome.findings().size() + " finding(s)" + (critical > 0 ? ", " + critical + " critical" : "");
         output.put("title", outcome.reviewErrors() > 0
                 ? "Review incomplete: " + outcome.reviewErrors() + " batch(es) failed"
-                : outcome.findings().isEmpty() ? "No issues found"
-                : outcome.findings().size() + " finding(s)" + (critical > 0 ? ", " + critical + " critical" : ""));
+                        + (outcome.findings().isEmpty() ? "" : "; " + findingsTitle)
+                : findingsTitle);
         StringBuilder summary = new StringBuilder();
         for (Finding f : outcome.findings()) {
             summary.append("- ").append(f.severity().emoji()).append(" `").append(f.path()).append(':').append(f.line())
