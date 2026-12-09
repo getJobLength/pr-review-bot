@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import dev.reviewbot.host.PullRequestHost;
 import dev.reviewbot.host.PullRequestInfo;
+import dev.reviewbot.learn.Learning;
+import dev.reviewbot.learn.LearningStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -41,11 +43,44 @@ public class RepoGuidelinesLoader {
     private final List<String> files;
     private final ObjectMapper yaml = new ObjectMapper(new YAMLFactory());
 
+    private final LearningStore learnings;
+    private final int maxLearnings;
+
     public RepoGuidelinesLoader(List<String> files) {
-        this.files = List.copyOf(files);
+        this(files, LearningStore.NONE, 0);
     }
 
+    /** @param learnings team preferences to add to the instructions (at most {@code maxLearnings}, newest kept) */
+    public RepoGuidelinesLoader(List<String> files, LearningStore learnings, int maxLearnings) {
+        this.files = List.copyOf(files);
+        this.learnings = learnings;
+        this.maxLearnings = maxLearnings;
+    }
+
+    /** The repository's guidelines plus the team's learnings. */
     public RepoGuidelines load(PullRequestHost host, PullRequestInfo pr) {
+        RepoGuidelines base = loadFiles(host, pr);
+        List<Learning> list;
+        try {
+            list = learnings.list(host, pr.ref());
+        } catch (RuntimeException e) {
+            log.warn("Could not load learnings for {}: {}", pr.key(), e.getMessage());
+            return base;
+        }
+        if (list.isEmpty() || maxLearnings <= 0) {
+            return base;
+        }
+        List<Learning> recent = list.subList(Math.max(0, list.size() - maxLearnings), list.size());
+        StringBuilder sb = new StringBuilder(base.instructions());
+        sb.append(sb.isEmpty() ? "" : "\n\n").append("Team preferences learned from earlier review discussions "
+                + "(follow them; do not raise findings they rule out):\n");
+        for (Learning l : recent) {
+            sb.append("- ").append(l.text()).append(l.path() == null ? "" : " (applies to `" + l.path() + "`)").append('\n');
+        }
+        return new RepoGuidelines(sb.toString(), base.ignore(), base.pathInstructions(), base.autoReview(), base.profile());
+    }
+
+    private RepoGuidelines loadFiles(PullRequestHost host, PullRequestInfo pr) {
         String commit = pr.destinationCommit().isBlank() ? pr.destinationBranch() : pr.destinationCommit();
         if (commit == null || commit.isBlank()) {
             return RepoGuidelines.NONE;

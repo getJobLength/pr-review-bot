@@ -19,6 +19,7 @@ public record ReviewBotProperties(
         @DefaultValue Summary summary,
         @DefaultValue Context context,
         @DefaultValue Chat chat,
+        @DefaultValue Learnings learnings,
         @DefaultValue Cost cost,
         @DefaultValue Retry retry) {
 
@@ -117,6 +118,21 @@ public record ReviewBotProperties(
             providers = providers == null ? List.of() : List.copyOf(providers);
         }
     }
+
+    /**
+     * Team preferences learned from review discussions ({@code @reviewbot learn: ...}, or a reply that rejects a
+     * comment as against the team's conventions), added to later review prompts for the same repository.
+     *
+     * @param store       {@code file} (JSON files under {@code dir}), {@code host} (a note on the code host, on
+     *                    GitHub an issue labelled "reviewbot"; for GitHub Actions) or {@code none}
+     * @param maxInPrompt most recent learnings added to a prompt
+     * @param fromReplies extract learnings from replies that disagree with a bot comment
+     */
+    public record Learnings(
+            @DefaultValue("file") String store,
+            @DefaultValue("data/learnings") String dir,
+            @DefaultValue("40") int maxInPrompt,
+            @DefaultValue("true") boolean fromReplies) {}
 
     /** Codebase-aware context sent along with the diff. */
     public record Context(

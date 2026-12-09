@@ -16,6 +16,9 @@ import dev.reviewbot.github.GitHubHost;
 import dev.reviewbot.github.GitHubProperties;
 import dev.reviewbot.host.HostRegistry;
 import dev.reviewbot.host.PullRequestHost;
+import dev.reviewbot.learn.FileLearningStore;
+import dev.reviewbot.learn.HostLearningStore;
+import dev.reviewbot.learn.LearningStore;
 import dev.reviewbot.llm.LlmProviderFactory;
 import dev.reviewbot.llm.ProviderRegistry;
 import dev.reviewbot.llm.Sleeper;
@@ -103,8 +106,21 @@ public class ReviewBotConfiguration {
     // ---------------------------------------------------------------- review pipeline
 
     @Bean
-    public RepoGuidelinesLoader repoGuidelinesLoader(ReviewBotProperties properties) {
-        return new RepoGuidelinesLoader(properties.context().guidelineFiles());
+    public RepoGuidelinesLoader repoGuidelinesLoader(ReviewBotProperties properties, LearningStore learnings) {
+        return new RepoGuidelinesLoader(properties.context().guidelineFiles(), learnings,
+                properties.learnings().maxInPrompt());
+    }
+
+    @Bean
+    public LearningStore learningStore(ReviewBotProperties properties, ObjectMapper mapper) {
+        String store = properties.learnings().store() == null ? "file" : properties.learnings().store().strip();
+        return switch (store.toLowerCase(java.util.Locale.ROOT)) {
+            case "file" -> new FileLearningStore(java.nio.file.Path.of(properties.learnings().dir()), mapper);
+            case "host" -> new HostLearningStore();
+            case "none", "" -> LearningStore.NONE;
+            default -> throw new IllegalStateException("Unknown reviewbot.learnings.store '" + store
+                    + "' (expected file, host or none)");
+        };
     }
 
     @Bean
@@ -141,8 +157,9 @@ public class ReviewBotConfiguration {
 
     @Bean
     public ConversationService conversationService(ReviewBotProperties properties, ProviderRegistry providers,
-            RepoGuidelinesLoader guidelinesLoader, CommentFormatter formatter, ReviewEngine engine) {
-        return new ConversationService(properties, providers, guidelinesLoader, formatter, engine);
+            RepoGuidelinesLoader guidelinesLoader, CommentFormatter formatter, ReviewEngine engine,
+            LearningStore learnings) {
+        return new ConversationService(properties, providers, guidelinesLoader, formatter, engine, learnings);
     }
 
     @Bean

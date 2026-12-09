@@ -78,6 +78,19 @@ public interface PullRequestHost {
         return 0;
     }
 
+    /**
+     * Reads a repository-wide note the bot keeps on the host (for example its learnings), or empty if there is none or
+     * the host does not support notes.
+     */
+    default java.util.Optional<String> readRepoNote(PrRef ref, String key) {
+        return java.util.Optional.empty();
+    }
+
+    /** Creates or replaces a repository-wide note. Returns false when the host does not support notes. */
+    default boolean writeRepoNote(PrRef ref, String key, String title, String markdown) {
+        return false;
+    }
+
     /** Optional platform status (for example a GitHub check run). Failures must not break the review. */
     default void publishStatus(PrRef ref, PullRequestInfo pr, ReviewOutcome outcome) {}
 
