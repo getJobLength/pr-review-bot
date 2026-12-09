@@ -253,6 +253,12 @@ Every model response's token usage is recorded, and the summary's review details
 
 Medium-sized changes use `review.providers`. The GitHub Actions workflow turns routing on.
 
+Anthropic requests use **prompt caching**: the tool definition and system prompt (instructions, repository guidelines)
+are marked cacheable, so a retry, the other batches of a review once one has finished, and a new review of the same
+repository within five minutes read them at a tenth of the input price. Cache writes cost 1.25 times the input price,
+and both are priced that way in the cost report ("12,345 input (6,000 from cache) + ..."). The per-batch diff is never
+cached, because it differs on every call.
+
 ### Repository guidelines
 
 Put a `.reviewbot.yml` and/or `REVIEWBOT.md` in the repository:

@@ -7,10 +7,12 @@ import com.anthropic.errors.AnthropicException;
 import com.anthropic.errors.AnthropicIoException;
 import com.anthropic.errors.AnthropicRetryableException;
 import com.anthropic.errors.AnthropicServiceException;
+import com.anthropic.models.messages.CacheControlEphemeral;
 import com.anthropic.models.messages.ContentBlock;
 import com.anthropic.models.messages.Message;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.StopReason;
+import com.anthropic.models.messages.TextBlockParam;
 import com.anthropic.models.messages.Tool;
 import com.anthropic.models.messages.ToolChoiceAuto;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -64,8 +66,13 @@ public class AnthropicLlmProvider implements LlmProvider {
         MessageCreateParams.Builder params = MessageCreateParams.builder()
                 .model(config.model())
                 .maxTokens(config.maxTokens())
-                .system(system + "\n\nSubmit your answer by calling the `" + toolName
-                        + "` tool exactly once, with the complete result as its input. Do not answer in plain text.")
+                // The system prompt (with the tool before it) is the same for every batch of a review and for later
+                // reviews of the repository, so it is cached; the per-batch diff in the user message is not.
+                .systemOfTextBlockParams(List.of(TextBlockParam.builder()
+                        .text(system + "\n\nSubmit your answer by calling the `" + toolName
+                                + "` tool exactly once, with the complete result as its input. Do not answer in plain text.")
+                        .cacheControl(CacheControlEphemeral.builder().build())
+                        .build()))
                 .addUserMessage(user)
                 .addTool(tool)
                 .toolChoice(ToolChoiceAuto.builder().disableParallelToolUse(true).build());
@@ -83,9 +90,10 @@ public class AnthropicLlmProvider implements LlmProvider {
         } catch (AnthropicException e) {
             throw new LlmException(name, 0, false, e.getMessage(), e);
         }
-        UsageLedger.record(name, config.model(), message.usage().inputTokens()
-                + message.usage().cacheCreationInputTokens().orElse(0L) + message.usage().cacheReadInputTokens().orElse(0L),
-                message.usage().outputTokens());
+        long cacheWrite = message.usage().cacheCreationInputTokens().orElse(0L);
+        long cacheRead = message.usage().cacheReadInputTokens().orElse(0L);
+        UsageLedger.record(new TokenUsage(name, config.model(), message.usage().inputTokens() + cacheWrite + cacheRead,
+                message.usage().outputTokens(), cacheWrite, cacheRead));
         if (message.stopReason().map(StopReason.MAX_TOKENS::equals).orElse(false)) {
             throw new LlmException(name, "output hit max-tokens (" + config.maxTokens() + "); raise reviewbot.providers." + name + ".max-tokens");
         }

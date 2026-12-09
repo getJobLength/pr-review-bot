@@ -49,9 +49,14 @@ public final class UsageLedger implements AutoCloseable {
 
     /** Records one model call into the ledger of the current thread, if any. */
     public static void record(String provider, String model, long inputTokens, long outputTokens) {
+        record(new TokenUsage(provider, model, inputTokens, outputTokens));
+    }
+
+    /** Records one model call, with its prompt-cache counts, into the ledger of the current thread, if any. */
+    public static void record(TokenUsage usage) {
         UsageLedger ledger = CURRENT.get();
-        if (ledger != null && (inputTokens > 0 || outputTokens > 0)) {
-            ledger.entries.add(new TokenUsage(provider, model, inputTokens, outputTokens));
+        if (ledger != null && (usage.inputTokens() > 0 || usage.outputTokens() > 0)) {
+            ledger.entries.add(usage);
         }
     }
 

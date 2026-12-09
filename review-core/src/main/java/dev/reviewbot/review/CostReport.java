@@ -37,13 +37,17 @@ public record CostReport(List<TokenUsage> usage, Double cost, Set<String> unpric
                 continue;
             }
             anyPriced = true;
-            total += price.cost(u.inputTokens(), u.outputTokens());
+            total += price.cost(u.inputTokens(), u.outputTokens(), u.cacheWriteTokens(), u.cacheReadTokens());
         }
         return new CostReport(usage, anyPriced ? total : null, unpriced, route);
     }
 
     public long inputTokens() {
         return usage.stream().mapToLong(TokenUsage::inputTokens).sum();
+    }
+
+    public long cacheReadTokens() {
+        return usage.stream().mapToLong(TokenUsage::cacheReadTokens).sum();
     }
 
     public long outputTokens() {
@@ -59,7 +63,9 @@ public record CostReport(List<TokenUsage> usage, Double cost, Set<String> unpric
         usage.forEach(u -> calls.merge(u.model(), 1, Integer::sum));
         StringBuilder models = new StringBuilder();
         calls.forEach((m, n) -> models.append(models.isEmpty() ? "" : ", ").append(m).append(n > 1 ? " ×" + n : ""));
-        String tokens = String.format(Locale.ROOT, "%,d input + %,d output tokens; %s", inputTokens(), outputTokens(), models);
+        String cached = cacheReadTokens() > 0 ? String.format(Locale.ROOT, " (%,d from cache)", cacheReadTokens()) : "";
+        String tokens = String.format(Locale.ROOT, "%,d input%s + %,d output tokens; %s", inputTokens(), cached,
+                outputTokens(), models);
         String price = cost == null ? "unknown" : String.format(Locale.ROOT, "$%.4f", cost);
         String missing = unpriced.isEmpty() || cost == null ? "" : "; no price for " + String.join(", ", unpriced);
         return price + " (" + tokens + missing + ")";
