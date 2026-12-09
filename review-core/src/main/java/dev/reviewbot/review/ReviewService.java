@@ -160,7 +160,9 @@ public class ReviewService {
             if (outcome == null) {
                 return;
             }
-            reviewedCommits.add(commitKey(request.platform(), request.ref(), outcome.pr().sourceCommit()));
+            if (outcome.reviewErrors() == 0) {
+                reviewedCommits.add(commitKey(request.platform(), request.ref(), outcome.pr().sourceCommit()));
+            }
             if (outcome.isSkipped()) {
                 log.info("Review of {} skipped: {}", request.key(), outcome.skippedReason());
             } else {

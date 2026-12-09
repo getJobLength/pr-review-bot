@@ -82,7 +82,7 @@ class SdkProvidersTest {
     }
 
     @Test
-    void anthropicForcesASingleToolCallAndReturnsItsInput() {
+    void anthropicAsksForASingleToolCallAndReturnsItsInput() {
         responses.add(new Canned(200, """
                 {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
                  "content":[{"type":"tool_use","id":"toolu_1","name":"submit_review_findings",
@@ -104,10 +104,11 @@ class SdkProvidersTest {
         JsonNode body = req.body();
         assertThat(body.path("model").asText()).isEqualTo("test-model");
         assertThat(body.path("max_tokens").asInt()).isEqualTo(1234);
-        assertThat(body.path("system").asText()).isEqualTo("system prompt");
+        assertThat(body.path("system").asText()).startsWith("system prompt");
         assertThat(body.path("messages").get(0).path("content").asText()).isEqualTo("user prompt");
-        assertThat(body.path("tool_choice").path("type").asText()).isEqualTo("tool");
-        assertThat(body.path("tool_choice").path("name").asText()).isEqualTo("submit_review_findings");
+        assertThat(body.path("tool_choice").path("type").asText()).isEqualTo("auto");
+        assertThat(body.path("tool_choice").path("disable_parallel_tool_use").asBoolean()).isTrue();
+        assertThat(body.path("system").toString()).contains("calling the `submit_review_findings` tool");
         JsonNode tool = body.path("tools").get(0);
         assertThat(tool.path("name").asText()).isEqualTo("submit_review_findings");
         assertThat(tool.path("input_schema").path("type").asText()).isEqualTo("object");
