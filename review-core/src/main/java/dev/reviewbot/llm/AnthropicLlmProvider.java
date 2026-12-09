@@ -33,14 +33,25 @@ public class AnthropicLlmProvider implements LlmProvider {
     private final AnthropicClient client;
 
     public AnthropicLlmProvider(String name, ReviewBotProperties.Provider config) {
+        this(name, config, System::getenv);
+    }
+
+    AnthropicLlmProvider(String name, ReviewBotProperties.Provider config, java.util.function.UnaryOperator<String> env) {
         this.name = name;
         this.config = config;
-        if (config.apiKey() == null || config.apiKey().isBlank()) {
-            throw new IllegalStateException("Provider '" + name + "' (anthropic) has no api-key configured");
+        AnthropicOkHttpClient.Builder builder = AnthropicOkHttpClient.builder();
+        if (config.apiKey() != null && !config.apiKey().isBlank()) {
+            builder.apiKey(config.apiKey());
+        } else if (usesKeylessAuth(env)) {
+            // Workload identity federation or a config profile: the SDK exchanges an identity token for short-lived
+            // access tokens and refreshes them itself (docs/keyless-auth.md).
+            builder.fromEnv();
+        } else {
+            throw new IllegalStateException("Provider '" + name + "' (anthropic) has no api-key configured, and no "
+                    + "keyless auth (ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID and "
+                    + "ANTHROPIC_IDENTITY_TOKEN_FILE, or ANTHROPIC_PROFILE) is set up");
         }
-        AnthropicOkHttpClient.Builder builder = AnthropicOkHttpClient.builder()
-                .apiKey(config.apiKey())
-                .maxRetries(0) // retries are handled by RetryingLlmProvider
+        builder.maxRetries(0) // retries are handled by RetryingLlmProvider
                 .timeout(config.timeout());
         if (config.baseUrl() != null && !config.baseUrl().isBlank()) {
             builder.baseUrl(config.baseUrl());
@@ -128,6 +139,19 @@ public class AnthropicLlmProvider implements LlmProvider {
             }
         }
         return null;
+    }
+
+    /** Whether the environment has what the SDK needs to authenticate without an API key. */
+    static boolean usesKeylessAuth(java.util.function.UnaryOperator<String> env) {
+        if (present(env.apply("ANTHROPIC_PROFILE"))) {
+            return true;
+        }
+        return present(env.apply("ANTHROPIC_FEDERATION_RULE_ID")) && present(env.apply("ANTHROPIC_ORGANIZATION_ID"))
+                && (present(env.apply("ANTHROPIC_IDENTITY_TOKEN_FILE")) || present(env.apply("ANTHROPIC_IDENTITY_TOKEN")));
+    }
+
+    private static boolean present(String value) {
+        return value != null && !value.isBlank();
     }
 
     static Tool.InputSchema toInputSchema(JsonNode schema) {

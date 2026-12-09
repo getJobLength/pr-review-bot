@@ -1,6 +1,10 @@
 # Runs pr-review-bot on this repository's own pull requests, without a server or GitHub App.
 #
-# Needs one repository secret: ANTHROPIC_API_KEY. Without it the job logs a notice and succeeds.
+# Needs Claude API access, one of:
+#   - keyless (recommended): repository variables ANTHROPIC_FEDERATION_RULE_ID and ANTHROPIC_ORGANIZATION_ID
+#     (optional: ANTHROPIC_SERVICE_ACCOUNT_ID, ANTHROPIC_WORKSPACE_ID); see docs/keyless-auth.md;
+#   - or the repository secret ANTHROPIC_API_KEY.
+# Without either, the job logs a notice and succeeds.
 # Comment events (@reviewbot pause, questions, thread replies) only trigger workflows from the default branch,
 # so those work once this file is on main; pull request events work from the PR branch itself.
 name: AI review
@@ -18,6 +22,7 @@ permissions:
   pull-requests: write
   issues: write
   checks: write
+  id-token: write   # only used for keyless auth: lets the job request a GitHub OIDC token for api.anthropic.com
 
 concurrency:
   group: ai-review-${{ github.event.pull_request.number || github.event.issue.number }}
@@ -41,16 +46,23 @@ jobs:
         && github.event.comment.user.type != 'Bot'
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     steps:
-      - name: Check for the model API key
+      - name: Check for Claude API access
         id: key
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "::notice title=AI review skipped::Add the ANTHROPIC_API_KEY repository secret (Settings > Secrets and variables > Actions) to enable AI reviews."
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          else
+          if [ -n "$FEDERATION_RULE_ID" ] && [ -n "$ORGANIZATION_ID" ]; then
+            echo "Using keyless auth (workload identity federation)"
             echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "mode=federation" >> "$GITHUB_OUTPUT"
+          elif [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "mode=key" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=AI review skipped::Set up keyless auth (docs/keyless-auth.md) or add the ANTHROPIC_API_KEY repository secret (Settings > Secrets and variables > Actions) to enable AI reviews."
+            echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v4
@@ -70,7 +82,13 @@ jobs:
       - name: Review
         if: steps.key.outputs.present == 'true'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Keyless mode leaves the key unset: an API key would take precedence over federation in the SDK.
+          ANTHROPIC_API_KEY: ${{ steps.key.outputs.mode == 'key' && secrets.ANTHROPIC_API_KEY || '' }}
+          AUTH_MODE: ${{ steps.key.outputs.mode }}
+          FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           REVIEWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_API_URL: ${{ github.api_url }}
           REVIEWBOT_REVIEW_STRATEGY: single
@@ -81,4 +99,19 @@ jobs:
           REVIEWBOT_SUMMARY_STRATEGY: single
           REVIEWBOT_SUMMARY_PROVIDERS: claude-haiku
           ANTHROPIC_SUMMARY_MODEL: claude-haiku-5-5
-        run: java -jar app/target/pr-review-bot.jar github-event
+        run: |
+          if [ "$AUTH_MODE" = "federation" ]; then
+            unset ANTHROPIC_API_KEY
+            export ANTHROPIC_FEDERATION_RULE_ID="$FEDERATION_RULE_ID" ANTHROPIC_ORGANIZATION_ID="$ORGANIZATION_ID"
+            [ -n "$SERVICE_ACCOUNT_ID" ] && export ANTHROPIC_SERVICE_ACCOUNT_ID="$SERVICE_ACCOUNT_ID"
+            [ -n "$WORKSPACE_ID" ] && export ANTHROPIC_WORKSPACE_ID="$WORKSPACE_ID"
+            export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/anthropic-oidc-token"
+            fetch_token() {
+              curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"                 "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com"                 | jq -r .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.tmp"                 && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.tmp" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+            }
+            fetch_token
+            # GitHub's tokens expire after about 5 minutes and each can be exchanged only once; the SDK rereads the
+            # file at every exchange, so keep a fresh one there for the whole review.
+            ( while sleep 60; do fetch_token || true; done ) &
+          fi
+          java -jar app/target/pr-review-bot.jar github-event

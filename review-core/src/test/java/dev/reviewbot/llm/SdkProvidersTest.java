@@ -227,6 +227,21 @@ class SdkProvidersTest {
                 .hasMessageContaining("unknown type");
         ReviewBotProperties.Provider noKey = TestSupport.properties(Map.of(
                 "reviewbot.providers.p.type", "anthropic", "reviewbot.providers.p.model", "m")).providers().get("p");
-        assertThatThrownBy(() -> LlmProviderFactory.sdk().create("p", noKey)).hasMessageContaining("api-key");
+        assertThatThrownBy(() -> new AnthropicLlmProvider("p", noKey, Map.<String, String>of()::get))
+                .hasMessageContaining("api-key").hasMessageContaining("ANTHROPIC_FEDERATION_RULE_ID");
+    }
+
+    @Test
+    void keylessAuthNeedsRuleOrganizationAndIdentityToken() {
+        Map<String, String> wif = Map.of("ANTHROPIC_FEDERATION_RULE_ID", "fdrl_1", "ANTHROPIC_ORGANIZATION_ID", "org",
+                "ANTHROPIC_IDENTITY_TOKEN_FILE", "/tmp/token");
+        assertThat(AnthropicLlmProvider.usesKeylessAuth(wif::get)).isTrue();
+        assertThat(AnthropicLlmProvider.usesKeylessAuth(Map.of("ANTHROPIC_FEDERATION_RULE_ID", "fdrl_1",
+                "ANTHROPIC_ORGANIZATION_ID", "org", "ANTHROPIC_IDENTITY_TOKEN", "jwt")::get)).isTrue();
+        assertThat(AnthropicLlmProvider.usesKeylessAuth(Map.of("ANTHROPIC_PROFILE", "ci")::get)).isTrue();
+        assertThat(AnthropicLlmProvider.usesKeylessAuth(Map.of("ANTHROPIC_FEDERATION_RULE_ID", "fdrl_1",
+                "ANTHROPIC_ORGANIZATION_ID", "org")::get)).isFalse();
+        assertThat(AnthropicLlmProvider.usesKeylessAuth(Map.of("ANTHROPIC_FEDERATION_RULE_ID", " ",
+                "ANTHROPIC_ORGANIZATION_ID", "org", "ANTHROPIC_IDENTITY_TOKEN_FILE", "/tmp/token")::get)).isFalse();
     }
 }
