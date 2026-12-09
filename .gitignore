@@ -5,3 +5,4 @@ config/application.yml
 .idea/
 .vscode/
 *.log
+*.pem

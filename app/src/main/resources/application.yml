@@ -1,0 +1,82 @@
+# Configuration for pr-review-bot (Bitbucket Cloud + GitHub). Every value can be overridden with environment variables
+# (e.g. REVIEWBOT_REVIEW_STRATEGY=ensemble) or a mounted application.yml; see application-example.yml.
+spring:
+  application:
+    name: pr-review-bot
+  threads:
+    virtual:
+      enabled: true
+  main:
+    banner-mode: off
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+reviewbot:
+  bitbucket:
+    base-url: ${BITBUCKET_BASE_URL:https://api.bitbucket.org/2.0}
+    # Either a repository/project/workspace access token (Bearer) ...
+    access-token: ${BITBUCKET_ACCESS_TOKEN:}
+    # ... or an Atlassian account email + API token (HTTP Basic).
+    username: ${BITBUCKET_USERNAME:}
+    api-token: ${BITBUCKET_API_TOKEN:}
+    webhook-secret: ${BITBUCKET_WEBHOOK_SECRET:}
+
+  github:
+    # https://api.github.com, or https://HOST/api/v3 for GitHub Enterprise Server.
+    api-url: ${GITHUB_API_URL:https://api.github.com}
+    # GitHub App credentials (see docs/github-app.md).
+    app-id: ${GITHUB_APP_ID:}
+    private-key: ${GITHUB_APP_PRIVATE_KEY:}
+    private-key-path: ${GITHUB_APP_PRIVATE_KEY_PATH:}
+    webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
+    # Alternative to the App for local CLI runs: a personal access token.
+    token: ${REVIEWBOT_GITHUB_TOKEN:}
+    check-run: ${GITHUB_CHECK_RUN:true}
+
+  # Named model endpoints. Only providers referenced below need an API key.
+  providers:
+    claude-opus:
+      type: anthropic
+      model: ${ANTHROPIC_REVIEW_MODEL:claude-opus-5-5}
+      api-key: ${ANTHROPIC_API_KEY:}
+      max-tokens: 16000
+    claude-haiku:
+      type: anthropic
+      model: ${ANTHROPIC_SUMMARY_MODEL:claude-haiku-5-5}
+      api-key: ${ANTHROPIC_API_KEY:}
+      max-tokens: 4000
+    gpt:
+      type: openai
+      # Confirm exact model IDs at https://platform.openai.com/docs/models
+      model: ${OPENAI_MODEL:gpt-6.2-sol}
+      api-key: ${OPENAI_API_KEY:}
+      max-tokens: 16000
+    gemini:
+      type: openai-compatible
+      base-url: https://generativelanguage.googleapis.com/v1beta/openai/
+      model: ${GEMINI_MODEL:gemini-3.8-flash}
+      api-key: ${GEMINI_API_KEY:}
+      max-tokens: 16000
+      strict: false
+
+  review:
+    strategy: ${REVIEWBOT_REVIEW_STRATEGY:single}
+    providers: ${REVIEWBOT_REVIEW_PROVIDERS:claude-opus}
+    judge: ${REVIEWBOT_REVIEW_JUDGE:}
+    min-severity: ${REVIEWBOT_MIN_SEVERITY:minor}
+    max-comments: ${REVIEWBOT_MAX_COMMENTS:25}
+
+  summary:
+    strategy: ${REVIEWBOT_SUMMARY_STRATEGY:single}
+    providers: ${REVIEWBOT_SUMMARY_PROVIDERS:claude-haiku}

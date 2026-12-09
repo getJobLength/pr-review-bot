@@ -1,12 +1,14 @@
 services:
   reviewbot:
     build: .
-    image: bitbucket-review-bot:latest
+    image: pr-review-bot:latest
     restart: unless-stopped
     env_file: .env
     ports:
       - "8080:8080"
     # Optional: mount your own configuration (see application-example.yml).
     # Spring Boot reads /app/config/application.yml automatically.
+    # Mount the GitHub App private key and point GITHUB_APP_PRIVATE_KEY_PATH at it
+    # (/app/config/github-app.pem), or put the PEM in GITHUB_APP_PRIVATE_KEY instead.
     volumes:
       - ./config:/app/config:ro

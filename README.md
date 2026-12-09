@@ -1,18 +1,20 @@
-# bitbucket-review-bot
+# pr-review-bot
 
-A self-hostable AI pull-request reviewer for **Bitbucket Cloud**, in the spirit of CodeRabbit and Greptile, with a
+A self-hostable AI pull-request reviewer for **Bitbucket Cloud** and **GitHub** (github.com and Enterprise Server, as a
+GitHub App), in the spirit of CodeRabbit and Greptile, with a
 pluggable multi-LLM provider layer (Anthropic, OpenAI and any OpenAI-compatible endpoint such as Gemini, Ollama,
 OpenRouter, Azure OpenAI and vLLM).
 
 On every new or updated pull request it:
 
 1. fetches the PR, its diff and codebase context (full contents of changed files, repo guidelines, and related usages
-   through Bitbucket code search),
+   through the platform's code search),
 2. asks one or more models for a **summary** (overview, file walkthrough table, risk level) and for **findings**
    (path, line, severity, category, explanation, optional suggested code),
 3. checks that each finding points at a line in the diff (moving it to the nearest changed line or dropping it),
    filters by severity and caps the number of comments,
-4. posts **one summary comment** (updated in place on later runs) and **inline comments** with suggestions.
+4. posts **one summary comment** (updated in place on later runs) and **inline comments** with suggestions. On GitHub
+   the inline comments arrive together as one pull-request review, and an optional **check run** shows the result.
 
 Tech: Java 21, Spring Boot 3.5, Maven (wrapper included), the official `anthropic-java` and `openai-java` SDKs,
 Jackson, and virtual threads for parallel model calls.
@@ -24,7 +26,7 @@ Jackson, and virtual threads for parallel model calls.
 ```bash
 cp .env.example .env            # fill in the tokens and keys
 ./mvnw verify                   # build and run the tests (no network or keys needed)
-java -jar target/bitbucket-review-bot.jar
+java -jar app/target/pr-review-bot.jar
 ```
 
 On Windows use `mvnw.cmd`. The server listens on `:8080` with:
@@ -32,6 +34,7 @@ On Windows use `mvnw.cmd`. The server listens on `:8080` with:
 | Endpoint | Purpose |
 |---|---|
 | `POST /webhook/bitbucket` | Bitbucket webhook receiver (answers `202` right away and reviews in the background) |
+| `POST /webhook/github` | GitHub App webhook receiver (same behaviour) |
 | `GET /actuator/health` | Health check (plus `/actuator/health/liveness` and `/actuator/health/readiness`) |
 
 Spring Boot does not read `.env` files on its own. Export the variables in your shell, use your IDE's run
@@ -40,8 +43,12 @@ configuration, or use Docker Compose (below).
 ### Try it on one PR from the command line
 
 ```bash
-java -jar target/bitbucket-review-bot.jar review --workspace my-team --repo my-repo --pr 42 --dry-run
+java -jar app/target/pr-review-bot.jar review --workspace my-team --repo my-repo --pr 42 --dry-run
+java -jar app/target/pr-review-bot.jar review --platform github --owner my-org --repo my-repo --pr 42 --dry-run
 ```
+
+`--platform` defaults to `bitbucket`; `--owner` and `--workspace` are the same option. For GitHub the CLI uses the App
+credentials, or `REVIEWBOT_GITHUB_TOKEN` (a personal access token) if you don't want to set up the App locally.
 
 `--dry-run` prints the summary and the inline comments instead of posting them. Without it the review is posted just
 like the webhook flow would post it. Add `--force` to review a commit that was already reviewed.
@@ -89,10 +96,43 @@ search is enabled for the workspace. If it is not enabled the bot logs one line 
 
 ---
 
+## GitHub setup
+
+Create a **GitHub App**, install it on your organization (or selected repositories), and give the bot its ID, private
+key and webhook secret. The full walkthrough, including a ready-made app manifest, is in
+[docs/github-app.md](docs/github-app.md). In short:
+
+| Permission | Access | Why |
+|---|---|---|
+| Pull requests | Read & write | read PRs and diffs, post review comments |
+| Contents | Read | file contents, `.reviewbot.yml`, code search |
+| Issues | Read & write | the summary comment (PR conversation comments are issue comments) |
+| Checks | Read & write | the optional "AI review" check run |
+| Metadata | Read | required by GitHub |
+
+Events: **Pull request**, **Issue comment**, **Pull request review comment**. Webhook URL:
+`https://<your-host>/webhook/github`.
+
+| Event | What happens |
+|---|---|
+| `pull_request` `opened`, `reopened`, `ready_for_review` | Review, unless the PR is a draft (`review.skip-drafts`) |
+| `pull_request` `synchronize` (new commits) | Review, unless that head commit was already reviewed |
+| `issue_comment` / `pull_request_review_comment` `created` | Forced re-run when the comment contains `@reviewbot review`; comments by bots are ignored |
+
+The App authenticates with a short-lived RS256 JWT, exchanges it for an installation token per repository and caches
+the token until shortly before it expires. For GitHub Enterprise Server set `GITHUB_API_URL=https://HOST/api/v3`.
+
+GitHub code search only covers the default branch and has a low rate limit; when it fails, the bot carries on without
+that context. To block merges on serious findings, set `reviewbot.github.check-run-fail-on: critical` and make the
+"AI review" check required in branch protection.
+
+---
+
 ## Configuration
 
 All settings live under `reviewbot.*` in `application.yml` and are bound to `@ConfigurationProperties` records
-(`ReviewBotProperties`). The built-in [`application.yml`](src/main/resources/application.yml) reads secrets from
+(`ReviewBotProperties`, `BitbucketProperties`, `GitHubProperties`). The built-in
+[`application.yml`](app/src/main/resources/application.yml) reads secrets from
 environment variables. [`application-example.yml`](application-example.yml) documents every option. Copy it to
 `config/application.yml`, which Spring Boot picks up automatically and Docker Compose mounts into the container.
 
@@ -203,10 +243,13 @@ The image is multi-stage: Temurin 21 JDK to build, Temurin 21 JRE to run, as a n
 layered jar and a health check. One-off CLI review in the container:
 
 ```bash
-docker compose run --rm reviewbot review --workspace my-team --repo my-repo --pr 42 --dry-run
+docker compose run --rm reviewbot review --platform github --owner my-org --repo my-repo --pr 42 --dry-run
 ```
 
-Bitbucket Cloud has to be able to reach the webhook URL. Put the bot behind a reverse proxy with TLS, or use a tunnel
+For the GitHub App, save the private key as `config/github-app.pem` (mounted read-only) and set
+`GITHUB_APP_PRIVATE_KEY_PATH=/app/config/github-app.pem`.
+
+Bitbucket Cloud and GitHub have to be able to reach the webhook URL. Put the bot behind a reverse proxy with TLS, or use a tunnel
 while testing.
 
 ---
@@ -229,18 +272,20 @@ Extension points (all Spring beans):
 - **`ContextProvider`**: register a bean and its snippets are added to every batch, by priority, within the context
   budget. This is where a Greptile-style retriever would plug in.
 - **`LlmProviderFactory`**: replace it to add other backends (Bedrock, Vertex, ...).
+- **`PullRequestHost`**: a code host (read PR/diff/files/comments, post summary and inline comments, publish status).
 - **`LlmProvider`**: `JsonNode completeJson(String system, String user, JsonSchema schema)`.
 
 ## Development
 
 ```bash
-./mvnw verify        # 60+ unit and integration tests, no network
+./mvnw verify        # 80+ unit and integration tests, no network
 ```
 
 The tests cover the diff parser and line validation, webhook signatures, ensemble merge and dedupe, retries and
-fallback, config binding (including `application-example.yml`), the Bitbucket client (MockRestServiceServer), the real
-SDK clients against a local HTTP server, the webhook endpoint with the full Spring context, the CLI, and an end-to-end
-review with a fake model and a mocked Bitbucket.
+fallback, config binding (including `application-example.yml`), the Bitbucket and GitHub clients
+(MockRestServiceServer), GitHub App JWT signing and the installation-token cache, review/check-run payloads, the real
+SDK clients against a local HTTP server, both webhook endpoints with the full Spring context, the CLI, and end-to-end
+reviews with a fake model against mocked Bitbucket and GitHub APIs.
 
 ## Roadmap
 
@@ -260,5 +305,7 @@ review with a fake model and a mocked Bitbucket.
 - Reviewed-commit tracking and per-PR locking are in memory. Run **one instance**. After a restart, the commit hash in
   the summary comment still prevents duplicate reviews.
 - Token budgets are estimated (~4 characters per token), not counted exactly.
-- `suggestion` blocks are posted as a fenced block with the `suggestion` language tag. If your Bitbucket does not turn
-  them into one-click suggestions, they display as ordinary code blocks.
+- `suggestion` blocks are posted as a fenced block with the `suggestion` language tag. GitHub turns single-line ones
+  into one-click "Commit suggestion" buttons (they replace only the commented line). If Bitbucket does not, they
+  display as ordinary code blocks.
+- GitHub code search returns fragments without line numbers and only for the default branch.

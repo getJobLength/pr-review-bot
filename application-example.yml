@@ -1,4 +1,4 @@
-# Example configuration for bitbucket-review-bot.
+# Example configuration for pr-review-bot (Bitbucket Cloud and GitHub).
 #
 # Copy to ./config/application.yml (picked up automatically when the app runs from this folder, and mounted into the
 # container by docker-compose.yml) and adjust. Secrets stay in environment variables (see .env.example); ${VAR:default}
@@ -16,6 +16,27 @@ reviewbot:
     # Must equal the "Secret" set on the Bitbucket webhook. Requests with a wrong/missing X-Hub-Signature get 401.
     webhook-secret: ${BITBUCKET_WEBHOOK_SECRET:}
     allow-unsigned-webhooks: false
+    timeout: 30s
+
+  github:
+    # https://api.github.com, or https://github.example.com/api/v3 for GitHub Enterprise Server.
+    api-url: ${GITHUB_API_URL:https://api.github.com}
+    # GitHub App (docs/github-app.md). Comments appear as "<app-name>[bot]".
+    app-id: ${GITHUB_APP_ID:}
+    private-key-path: ${GITHUB_APP_PRIVATE_KEY_PATH:}   # downloaded .pem (PKCS#1 or PKCS#8)
+    private-key: ${GITHUB_APP_PRIVATE_KEY:}             # or the PEM itself; literal \n is accepted
+    # Must equal the App's webhook secret. Requests with a wrong/missing X-Hub-Signature-256 get 401.
+    webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
+    allow-unsigned-webhooks: false
+    # Instead of the App, for local CLI runs: a personal access token (pull requests write, contents read).
+    token: ${REVIEWBOT_GITHUB_TOKEN:}
+    # Publish an "AI review" check run on the head commit (needs checks:write).
+    check-run: true
+    check-run-name: AI review
+    # none: check is success/neutral. critical | major: check fails when such findings exist (use with branch protection).
+    check-run-fail-on: none
+    # diff: fetch the PR as a unified diff (falls back to the files API for very large PRs); files: always use the files API.
+    diff-source: diff
     timeout: 30s
 
   # ---------------------------------------------------------------- model endpoints
