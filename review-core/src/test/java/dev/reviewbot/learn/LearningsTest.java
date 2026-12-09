@@ -30,6 +30,14 @@ class LearningsTest {
         // A line someone added by hand, without metadata, is a learning too.
         assertThat(LearningsMarkdown.parse("* `L999999` No wildcard imports."))
                 .singleElement().satisfies(l -> assertThat(l.text()).isEqualTo("No wildcard imports."));
+        // So is a plain bullet without an id; it gets a stable id so it can be forgotten.
+        List<Learning> plain = LearningsMarkdown.parse("Intro text.\n\n- Use AssertJ, not Hamcrest. _(path: `**/test/**`)_\n");
+        assertThat(plain).singleElement().satisfies(l -> {
+            assertThat(l.id()).matches("L[0-9a-f]{6}");
+            assertThat(l.text()).isEqualTo("Use AssertJ, not Hamcrest.");
+            assertThat(l.path()).isEqualTo("**/test/**");
+        });
+        assertThat(LearningsMarkdown.parse("- Use AssertJ, not Hamcrest.").getFirst().id()).isEqualTo(plain.getFirst().id());
     }
 
     @Test

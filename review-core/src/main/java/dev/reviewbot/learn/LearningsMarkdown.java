@@ -14,7 +14,9 @@ import java.util.regex.Pattern;
 public final class LearningsMarkdown {
 
     private static final Pattern LINE = Pattern.compile("^\\s*[-*] `(L[0-9a-zA-Z]+)` (.+?)(?: _\\((.*)\\)_)?\\s*$");
-    private static final Pattern PATH = Pattern.compile("path: `([^`]+)`");
+    /** A bullet someone added by hand, without an id. */
+    private static final Pattern PLAIN = Pattern.compile("^\\s*[-*]\\s+(.+?)(?: _\\((.*)\\)_)?\\s*$");
+    private static final Pattern PATH =Pattern.compile("path: `([^`]+)`");
     private static final Pattern AUTHOR = Pattern.compile("@([\\w.\\-\\[\\]]+)");
 
     private LearningsMarkdown() {}
@@ -26,14 +28,27 @@ public final class LearningsMarkdown {
         }
         for (String line : markdown.split("\\R")) {
             Matcher m = LINE.matcher(line);
-            if (!m.matches()) {
-                continue;
+            String id;
+            String text;
+            String meta;
+            if (m.matches()) {
+                id = m.group(1);
+                text = m.group(2);
+                meta = m.group(3) == null ? "" : m.group(3);
+            } else {
+                Matcher plain = PLAIN.matcher(line);
+                if (!plain.matches() || plain.group(1).isBlank()) {
+                    continue;
+                }
+                text = plain.group(1);
+                meta = plain.group(2) == null ? "" : plain.group(2);
+                // Stable, so "forget" works before the bot has rewritten the list with ids.
+                id = String.format("L%06x", text.strip().hashCode() & 0xffffff);
             }
-            String meta = m.group(3) == null ? "" : m.group(3);
             Matcher path = PATH.matcher(meta);
             Matcher author = AUTHOR.matcher(meta.replaceAll("path: `[^`]*`", ""));
             String source = meta.contains(", ") ? meta.substring(meta.lastIndexOf(", ") + 2) : "";
-            list.add(new Learning(m.group(1), m.group(2), path.find() ? path.group(1) : null,
+            list.add(new Learning(id, text, path.find() ? path.group(1) : null,
                     author.find() ? author.group(1) : "", source));
         }
         return list;
