@@ -99,7 +99,9 @@ public final class ModelRouter {
             if (price == null) {
                 return null;
             }
-            total += price.cost(inputTokens, (long) batches * ESTIMATED_OUTPUT_TOKENS_PER_BATCH);
+            // Priced per batch: each batch is its own call, so a long-context tier applies per call, not to the sum.
+            int perBatch = batches <= 0 ? inputTokens : inputTokens / batches;
+            total += Math.max(1, batches) * price.cost(perBatch, ESTIMATED_OUTPUT_TOKENS_PER_BATCH);
         }
         return total;
     }

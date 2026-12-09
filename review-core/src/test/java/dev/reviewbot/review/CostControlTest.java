@@ -69,6 +69,24 @@ class CostControlTest {
     }
 
     @Test
+    void longContextTierAppliesPerCallNotToTheWholeReview() {
+        Map<String, String> extra = new HashMap<>(Map.of(
+                "reviewbot.providers.haiku.type", "anthropic",
+                "reviewbot.providers.haiku.model", "claude-haiku-5-5",
+                "reviewbot.cost.prices.[claude-haiku-5-5].input", "0.10",
+                "reviewbot.cost.prices.[claude-haiku-5-5].output", "0.50",
+                "reviewbot.cost.prices.[claude-haiku-5-5].long-context-above", "100000",
+                "reviewbot.cost.prices.[claude-haiku-5-5].long-input", "0.50",
+                "reviewbot.cost.prices.[claude-haiku-5-5].long-output", "2.50"));
+        ModelRouter router = new ModelRouter(props(extra));
+        // 3 batches of 60k tokens: each call is below the threshold -> 3 * (0.006 + 0.002) = 0.024
+        assertThat(router.estimate(List.of("haiku"), 180_000, 3)).isCloseTo(0.024, org.assertj.core.data.Offset.offset(1e-9));
+        // 1 batch of 180k tokens: long-context prices -> 0.09 + 0.01 = 0.10
+        assertThat(router.estimate(List.of("haiku"), 180_000, 1)).isCloseTo(0.10, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(router.estimate(List.of("nope"), 1000, 1)).isNull();
+    }
+
+    @Test
     void budgetDowngradesThenSkips() {
         // 100k input tokens + 1 batch * 4k output: opus = 0.4 + 0.08 = $0.48, sonnet = 0.2 + 0.04 = $0.24
         Map<String, String> extra = new HashMap<>(routing());
