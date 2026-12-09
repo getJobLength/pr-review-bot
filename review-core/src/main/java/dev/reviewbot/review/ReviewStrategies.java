@@ -35,7 +35,9 @@ public class ReviewStrategies {
                 ? requireProviders(review.providers(), "reviewbot.review.providers") : providers;
         return switch (normalize(review.strategy())) {
             case "single" -> new ProviderReviewExecutor(registry.get(names.getFirst()));
-            case "fallback" -> new ProviderReviewExecutor(new FallbackLlmProvider(registry.getAll(names)));
+            // A routed provider is tried first; the configured providers stay behind it as fallbacks.
+            case "fallback" -> new ProviderReviewExecutor(new FallbackLlmProvider(registry.getAll(
+                    java.util.stream.Stream.concat(names.stream(), review.providers().stream()).distinct().toList())));
             case "ensemble" -> new EnsembleReviewExecutor(registry.getAll(names),
                     review.judge() == null || review.judge().isBlank() ? null : registry.get(review.judge()),
                     merger, executor, guidelines);
