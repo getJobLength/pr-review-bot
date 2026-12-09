@@ -20,6 +20,7 @@ import dev.reviewbot.llm.LlmProviderFactory;
 import dev.reviewbot.llm.ProviderRegistry;
 import dev.reviewbot.llm.Sleeper;
 import dev.reviewbot.review.CommentFormatter;
+import dev.reviewbot.review.ConversationService;
 import dev.reviewbot.review.FindingMerger;
 import dev.reviewbot.review.Markers;
 import dev.reviewbot.review.ReviewEngine;
@@ -122,12 +123,13 @@ public class ReviewBotConfiguration {
 
     @Bean
     public CommentFormatter commentFormatter(ReviewBotProperties properties) {
-        return new CommentFormatter(new Markers(properties.review().markerStyle()), properties.review().triggerPhrase());
+        return new CommentFormatter(new Markers(properties.review().markerStyle()), properties.review().mention(),
+                properties.review().triggerPhrase());
     }
 
     @Bean
     public ReviewPublisher reviewPublisher(CommentFormatter formatter, ReviewBotProperties properties) {
-        return new ReviewPublisher(formatter, properties.review().postInline());
+        return new ReviewPublisher(formatter, properties.review().postInline(), properties.summary().updateDescription());
     }
 
     @Bean
@@ -138,7 +140,15 @@ public class ReviewBotConfiguration {
     }
 
     @Bean
-    public ReviewService reviewService(ReviewEngine engine, HostRegistry hosts, ExecutorService reviewExecutor) {
-        return new ReviewService(engine, hosts, reviewExecutor);
+    public ConversationService conversationService(ReviewBotProperties properties, ProviderRegistry providers,
+            RepoGuidelinesLoader guidelinesLoader, CommentFormatter formatter, ReviewEngine engine) {
+        return new ConversationService(properties, providers, guidelinesLoader, formatter, engine);
+    }
+
+    @Bean
+    public ReviewService reviewService(ReviewEngine engine, HostRegistry hosts, ExecutorService reviewExecutor,
+            ConversationService conversation, ReviewBotProperties properties) {
+        return new ReviewService(engine, hosts, reviewExecutor, conversation, properties.review().mention(),
+                properties.review().triggerPhrase());
     }
 }

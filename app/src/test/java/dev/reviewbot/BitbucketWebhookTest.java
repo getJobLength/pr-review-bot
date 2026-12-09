@@ -114,7 +114,7 @@ class BitbucketWebhookTest {
                  "comment":{"content":{"raw":"Could you @ReviewBot review this again?"}}}
                 """;
         send("pullrequest:comment_created", manual, sign(manual)).andExpect(jsonPath("$.status").value("accepted"));
-        verify(engine, timeout(5000)).run(any(), eq(new PrRef("acme", "shop", 8)), eq(new ReviewEngine.Options(true, false)));
+        verify(engine, timeout(5000)).run(any(), eq(new PrRef("acme", "shop", 8)), eq(new ReviewEngine.Options(ReviewEngine.Mode.REVIEW, false)));
 
         String own = """
                 {"repository":{"full_name":"acme/shop"},

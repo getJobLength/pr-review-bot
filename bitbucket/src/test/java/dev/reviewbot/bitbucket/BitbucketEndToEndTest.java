@@ -183,10 +183,13 @@ class BitbucketEndToEndTest {
         ReviewOutcome outcome = engine(Map.of()).run(host, REF, new ReviewEngine.Options(false, false));
 
         server.verify();
-        // Findings: critical kept on 13, major snapped 19 -> 16, nit below threshold, far line and ignored file dropped.
+        // Findings: critical kept on 13, major snapped 19 -> 16, nit below threshold and ignored file dropped,
+        // the far-away line on a changed file is listed as "outside diff range".
         assertThat(outcome.findings()).extracting(Finding::line).containsExactly(13, 16);
         assertThat(outcome.findings()).extracting(Finding::severity).containsExactly(Severity.CRITICAL, Severity.MAJOR);
-        assertThat(outcome.droppedFindings()).isEqualTo(3);
+        assertThat(outcome.outsideDiff()).extracting(Finding::line).containsExactly(60);
+        assertThat(outcome.droppedFindings()).isEqualTo(2);
+        assertThat(outcome.scope()).isEqualTo("all changes");
         assertThat(outcome.ignoredFiles()).isEqualTo(1);
 
         List<JsonNode> inline = posted.stream().filter(p -> p.has("inline")).toList();

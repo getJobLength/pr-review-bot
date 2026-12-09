@@ -43,9 +43,26 @@ public final class FindingParser {
     public static PrSummary parseSummary(JsonNode json, String model) {
         List<PrSummary.FileChange> changes = new ArrayList<>();
         for (JsonNode c : json.path("walkthrough")) {
-            changes.add(new PrSummary.FileChange(c.path("path").asText(""), c.path("summary").asText("")));
+            List<String> paths = new ArrayList<>();
+            c.path("paths").forEach(p -> paths.add(p.asText()));
+            if (paths.isEmpty() && c.hasNonNull("path")) {
+                paths.add(c.path("path").asText());
+            }
+            changes.add(new PrSummary.FileChange(paths, c.path("summary").asText("")));
+        }
+        List<PrSummary.Highlight> highlights = new ArrayList<>();
+        for (JsonNode h : json.path("highlights")) {
+            String text = h.path("text").asText("");
+            if (!text.isBlank()) {
+                highlights.add(new PrSummary.Highlight(h.path("kind").asText("chore"), text));
+            }
+        }
+        String diagram = json.path("sequence_diagram").asText("").strip();
+        if (diagram.startsWith("```")) {
+            diagram = diagram.replaceAll("^```(?:mermaid)?\\s*", "").replaceAll("```\\s*$", "").strip();
         }
         return new PrSummary(json.path("overview").asText(""), changes, json.path("risk").asText(null),
-                json.path("risk_rationale").asText(""), model);
+                json.path("risk_rationale").asText(""), model, highlights, diagram,
+                json.path("effort").asInt(0), json.path("effort_minutes").asInt(0));
     }
 }

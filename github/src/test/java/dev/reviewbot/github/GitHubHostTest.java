@@ -236,4 +236,58 @@ class GitHubHostTest {
         assertThat(GitHubApi.nextLink(h)).hasToString("https://x/a?page=3");
         assertThat(GitHubApi.nextLink(new HttpHeaders())).isNull();
     }
+
+    @Test
+    void repliesInReviewThreadsAndAsConversationComments() {
+        server.expect(once(), requestTo(PULL + "/comments/41/replies")).andExpect(method(HttpMethod.POST)).andExpect(capture())
+                .andRespond(withSuccess("{\"id\":42}", MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo(REPO + "/issues/5/comments")).andExpect(method(HttpMethod.POST)).andExpect(capture())
+                .andRespond(withSuccess("{\"id\":43}", MediaType.APPLICATION_JSON));
+        GitHubHost host = host(Map.of());
+        assertThat(host.replyToComment(REF, new HostComment(41, "x", "src/App.java", 3, false), "thread answer")).isEqualTo(42);
+        assertThat(host.replyToComment(REF, new HostComment(7, "x", null, null, false), "conversation answer")).isEqualTo(43);
+        server.verify();
+        assertThat(bodies).extracting(b -> b.path("body").asText()).containsExactly("thread answer", "conversation answer");
+    }
+
+    @Test
+    void incrementalDiffUsesCompareAndDescriptionIsPatched() {
+        server.expect(once(), requestTo(REPO + "/compare/aaa...bbb")).andExpect(header(HttpHeaders.ACCEPT, "application/vnd.github.diff"))
+                .andRespond(withSuccess("diff --git a/x b/x\n", MediaType.TEXT_PLAIN));
+        server.expect(once(), requestTo(REPO + "/compare/old...bbb")).andRespond(withResourceNotFound());
+        server.expect(once(), requestTo(PULL)).andExpect(method(HttpMethod.PATCH)).andExpect(capture())
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        GitHubHost host = host(Map.of());
+        assertThat(host.getIncrementalDiff(REF, "aaa", "bbb")).contains("diff --git a/x b/x\n");
+        assertThat(host.getIncrementalDiff(REF, "old", "bbb")).isEmpty();
+        assertThat(host.updateDescription(REF, PR, "new body")).isTrue();
+        server.verify();
+        assertThat(bodies.getLast().path("body").asText()).isEqualTo("new body");
+        assertThat(host.supportsRichMarkdown()).isTrue();
+    }
+
+    @Test
+    void resolvesOnlyTheBotsOpenThreadsThroughGraphql() {
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql")).andExpect(capture())
+                .andRespond(withSuccess("""
+                        {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+                          {"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"x <!-- reviewbot:finding ab12 -->"}]}},
+                          {"id":"T2","isResolved":true,"comments":{"nodes":[{"body":"y <!-- reviewbot:finding cd34 -->"}]}},
+                          {"id":"T3","isResolved":false,"comments":{"nodes":[{"body":"a human thread"}]}}]}}}}}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(once(), requestTo("https://ghe.example.com/api/graphql")).andExpect(capture())
+                .andRespond(withSuccess("{\"data\":{\"resolveReviewThread\":{\"thread\":{\"id\":\"T1\"}}}}", MediaType.APPLICATION_JSON));
+
+        assertThat(host(Map.of()).resolveBotComments(REF)).isEqualTo(1);
+        server.verify();
+        assertThat(bodies.get(0).path("variables").path("number").asInt()).isEqualTo(5);
+        assertThat(bodies.get(1).path("variables").path("id").asText()).isEqualTo("T1");
+        assertThat(bodies.get(1).path("query").asText()).contains("resolveReviewThread");
+    }
+
+    @Test
+    void graphqlUrlForGithubDotCom() {
+        GitHubProperties p = TestSupport.bind("reviewbot.github", GitHubProperties.class, Map.of());
+        assertThat(GitHubApi.forTesting(RestClient.builder(), p).graphqlUri()).hasToString("https://api.github.com/graphql");
+    }
 }

@@ -14,7 +14,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Posts a review through a {@link PullRequestHost}: inline comments for new findings (skipping ones already posted on
- * earlier runs), a single summary comment that is updated in place on later runs, and an optional platform status.
+ * earlier runs), a single summary comment that is updated in place on later runs, the high-level summary in the PR
+ * description, and an optional platform status.
  */
 public class ReviewPublisher {
 
@@ -22,10 +23,16 @@ public class ReviewPublisher {
 
     private final CommentFormatter formatter;
     private final boolean postInline;
+    private final boolean updateDescription;
 
-    public ReviewPublisher(CommentFormatter formatter, boolean postInline) {
+    public ReviewPublisher(CommentFormatter formatter, boolean postInline, boolean updateDescription) {
         this.formatter = formatter;
         this.postInline = postInline;
+        this.updateDescription = updateDescription;
+    }
+
+    public ReviewPublisher(CommentFormatter formatter, boolean postInline) {
+        this(formatter, postInline, false);
     }
 
     public record Result(ReviewOutcome outcome, int inlinePosted, int inlineSkippedAsDuplicate, boolean summaryUpdated) {}
@@ -33,6 +40,7 @@ public class ReviewPublisher {
     public Result publish(PullRequestHost host, ReviewOutcome outcome, List<HostComment> existing) {
         PullRequestInfo pr = outcome.pr();
         PrRef ref = pr.ref();
+        boolean rich = host.supportsRichMarkdown();
         Set<String> postedFingerprints = new HashSet<>();
         for (HostComment c : existing) {
             if (!c.deleted()) {
@@ -49,7 +57,7 @@ public class ReviewPublisher {
             } else if (!postedFingerprints.add(f.fingerprint())) {
                 duplicates++;
             } else {
-                toPost.add(new PullRequestHost.InlineComment(f, formatter.inline(f)));
+                toPost.add(new PullRequestHost.InlineComment(f, formatter.inline(f, rich)));
             }
         }
         int posted = 0;
@@ -66,10 +74,9 @@ public class ReviewPublisher {
         }
 
         ReviewOutcome finalOutcome = outcome.withNotPostedInline(notPosted);
-        String body = formatter.summary(finalOutcome);
-        Optional<HostComment> summary = existing.stream()
-                .filter(c -> !c.deleted() && c.inlinePath() == null && Markers.isSummary(c.body()))
-                .reduce((first, second) -> second); // newest
+        Optional<HostComment> summary = latestSummary(existing);
+        boolean paused = summary.map(c -> Markers.isPaused(c.body())).orElse(false);
+        String body = formatter.summary(finalOutcome, rich, paused);
         boolean updated = false;
         if (summary.isPresent()) {
             try {
@@ -82,6 +89,9 @@ public class ReviewPublisher {
         if (!updated) {
             host.createComment(ref, body);
         }
+        if (updateDescription) {
+            publishDescription(host, pr, finalOutcome.summary());
+        }
         try {
             host.publishStatus(ref, pr, finalOutcome);
         } catch (RuntimeException e) {
@@ -90,5 +100,28 @@ public class ReviewPublisher {
         log.info("Published {} review for {}: {} inline, {} duplicates skipped, summary {}", host.platform(), pr.key(),
                 posted, duplicates, updated ? "updated" : "created");
         return new Result(finalOutcome, posted, duplicates, updated);
+    }
+
+    /** Writes the high-level summary into the PR description; returns true when the description changed. */
+    public boolean publishDescription(PullRequestHost host, PullRequestInfo pr, PrSummary summary) {
+        if (summary == null || summary.highlights().isEmpty()) {
+            return false;
+        }
+        String updated = formatter.applyDescription(pr.description(), formatter.descriptionSection(summary));
+        if (updated.equals(pr.description())) {
+            return false;
+        }
+        try {
+            return host.updateDescription(pr.ref(), pr, updated);
+        } catch (RuntimeException e) {
+            log.warn("Updating the description of {} failed: {}", pr.key(), e.getMessage());
+            return false;
+        }
+    }
+
+    public static Optional<HostComment> latestSummary(List<HostComment> comments) {
+        return comments.stream()
+                .filter(c -> !c.deleted() && c.inlinePath() == null && Markers.isSummary(c.body()))
+                .reduce((first, second) -> second);
     }
 }

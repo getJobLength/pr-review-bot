@@ -12,15 +12,23 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Loads repository guidelines from the PR's <em>destination</em> commit, so a pull request cannot rewrite the rules it
+ * Loads repository settings from the PR's <em>destination</em> commit, so a pull request cannot rewrite the rules it
  * is reviewed against.
  *
  * <pre>
  * # .reviewbot.yml
+ * profile: assertive            # or chill
  * instructions: |
  *   We use constructor injection only. Flag any field injection.
  * ignore:
  *   - "docs/**"
+ * path_instructions:
+ *   - path: "src/main/java/**&#47;*Controller.java"
+ *     instructions: Check input validation and authorization on every endpoint.
+ * auto_review:
+ *   enabled: true
+ *   base_branches: ["main", "release/.*"]
+ *   ignore_title_keywords: ["WIP", "DO NOT REVIEW"]
  * </pre>
  *
  * {@code REVIEWBOT.md} is used verbatim as instructions.
@@ -42,8 +50,7 @@ public class RepoGuidelinesLoader {
         if (commit == null || commit.isBlank()) {
             return RepoGuidelines.NONE;
         }
-        StringBuilder instructions = new StringBuilder();
-        List<String> ignore = new ArrayList<>();
+        Parsed parsed = new Parsed();
         for (String file : files) {
             Optional<String> content;
             try {
@@ -56,31 +63,72 @@ public class RepoGuidelinesLoader {
                 continue;
             }
             if (file.endsWith(".yml") || file.endsWith(".yaml")) {
-                parseYaml(file, content.get(), instructions, ignore);
+                parseYaml(file, content.get(), parsed);
             } else {
-                instructions.append(content.get().strip()).append("\n\n");
+                parsed.instructions.append(content.get().strip()).append("\n\n");
             }
         }
-        String text = instructions.toString().strip();
+        String text = parsed.instructions.toString().strip();
         if (text.length() > MAX_CHARS) {
             text = text.substring(0, MAX_CHARS) + "\n(guidelines truncated)";
         }
-        return new RepoGuidelines(text, ignore);
+        return new RepoGuidelines(text, parsed.ignore, parsed.pathInstructions, parsed.autoReview, parsed.profile);
     }
 
-    private void parseYaml(String file, String content, StringBuilder instructions, List<String> ignore) {
+    private static final class Parsed {
+        final StringBuilder instructions = new StringBuilder();
+        final List<String> ignore = new ArrayList<>();
+        final List<RepoGuidelines.PathInstruction> pathInstructions = new ArrayList<>();
+        RepoGuidelines.AutoReview autoReview = RepoGuidelines.AutoReview.DEFAULT;
+        String profile;
+    }
+
+    private void parseYaml(String file, String content, Parsed parsed) {
         try {
             JsonNode root = yaml.readTree(content);
             if (root == null) {
                 return;
             }
-            String text = root.path("instructions").asText("");
+            // Accept both top-level keys and a "reviews:" section.
+            JsonNode reviews = root.path("reviews");
+            JsonNode section = reviews.isObject() ? reviews : root;
+            String text = first(root, section, "instructions").asText("");
             if (!text.isBlank()) {
-                instructions.append(text.strip()).append("\n\n");
+                parsed.instructions.append(text.strip()).append("\n\n");
             }
-            root.path("ignore").forEach(n -> ignore.add(n.asText()));
+            first(root, section, "ignore").forEach(n -> parsed.ignore.add(n.asText()));
+            first(root, section, "path_filters").forEach(n -> {
+                String p = n.asText();
+                if (p.startsWith("!")) {
+                    parsed.ignore.add(p.substring(1));
+                }
+            });
+            for (JsonNode pi : first(root, section, "path_instructions")) {
+                String path = pi.path("path").asText("");
+                String instr = pi.path("instructions").asText("");
+                if (!path.isBlank() && !instr.isBlank()) {
+                    parsed.pathInstructions.add(new RepoGuidelines.PathInstruction(path, instr));
+                }
+            }
+            JsonNode auto = first(root, section, "auto_review");
+            if (auto.isObject()) {
+                List<String> branches = new ArrayList<>();
+                auto.path("base_branches").forEach(n -> branches.add(n.asText()));
+                List<String> keywords = new ArrayList<>();
+                auto.path("ignore_title_keywords").forEach(n -> keywords.add(n.asText()));
+                parsed.autoReview = new RepoGuidelines.AutoReview(auto.path("enabled").asBoolean(true), branches, keywords);
+            }
+            String profile = first(root, section, "profile").asText(null);
+            if (profile != null) {
+                parsed.profile = profile;
+            }
         } catch (Exception e) {
             log.warn("Ignoring invalid {}: {}", file, e.getMessage());
         }
+    }
+
+    private static JsonNode first(JsonNode root, JsonNode section, String key) {
+        JsonNode n = section.path(key);
+        return n.isMissingNode() || n.isNull() ? root.path(key) : n;
     }
 }

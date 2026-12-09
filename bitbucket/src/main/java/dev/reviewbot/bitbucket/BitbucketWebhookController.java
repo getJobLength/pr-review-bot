@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.reviewbot.config.ReviewBotProperties;
 import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.WebhookSignatureVerifier;
+import dev.reviewbot.review.ConversationService;
 import dev.reviewbot.review.Markers;
 import dev.reviewbot.review.ReviewService;
 import dev.reviewbot.review.ReviewService.Decision;
@@ -114,14 +115,17 @@ public class BitbucketWebhookController {
                 yield reviewService.submit(new ReviewService.ReviewRequest(BitbucketHost.PLATFORM, ref, commit, false, eventKey));
             }
             case "pullrequest:comment_created" -> {
-                String raw = payload.path("comment").path("content").path("raw").asText("");
+                JsonNode comment = payload.path("comment");
+                String raw = comment.path("content").path("raw").asText("");
                 if (Markers.isBotComment(raw)) {
                     yield Decision.ignored("comment by the bot");
                 }
-                if (!ReviewService.isTriggerComment(raw, properties.review().triggerPhrase())) {
-                    yield Decision.ignored("comment does not contain the trigger phrase");
-                }
-                yield reviewService.submit(new ReviewService.ReviewRequest(BitbucketHost.PLATFORM, ref, commit, true, "manual re-run"));
+                JsonNode parent = comment.path("parent").path("id");
+                JsonNode inline = comment.path("inline");
+                yield reviewService.handleComment(new ConversationService.CommentEvent(BitbucketHost.PLATFORM, ref,
+                        comment.path("id").asLong(), raw, parent.isNumber() ? parent.asLong() : null,
+                        !inline.isMissingNode() && !inline.isNull(),
+                        comment.path("user").path("display_name").asText("")));
             }
             default -> Decision.ignored("event " + eventKey + " is not handled");
         };

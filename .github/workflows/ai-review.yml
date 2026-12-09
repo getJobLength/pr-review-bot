@@ -1,0 +1,82 @@
+# Runs pr-review-bot on this repository's own pull requests, without a server or GitHub App.
+#
+# Needs one repository secret: ANTHROPIC_API_KEY. Without it the job logs a notice and succeeds.
+# Comment events (@reviewbot pause, questions, thread replies) only trigger workflows from the default branch,
+# so those work once this file is on main; pull request events work from the PR branch itself.
+name: AI review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Skip pull requests from forks (no secrets there), comments on plain issues, comments by bots,
+    # and comments from people without write access (they would spend the API key).
+    if: >-
+      (github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'issue_comment'
+        && github.event.issue.pull_request
+        && github.event.comment.user.type != 'Bot'
+        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'pull_request_review_comment'
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && github.event.comment.user.type != 'Bot'
+        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    steps:
+      - name: Check for the model API key
+        id: key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice title=AI review skipped::Add the ANTHROPIC_API_KEY repository secret (Settings > Secrets and variables > Actions) to enable AI reviews."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build
+        if: steps.key.outputs.present == 'true'
+        run: ./mvnw -B -q package -DskipTests
+
+      - name: Review
+        if: steps.key.outputs.present == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REVIEWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          REVIEWBOT_REVIEW_STRATEGY: single
+          REVIEWBOT_REVIEW_PROVIDERS: claude-opus
+          ANTHROPIC_REVIEW_MODEL: claude-opus-5-5
+          REVIEWBOT_SUMMARY_STRATEGY: single
+          REVIEWBOT_SUMMARY_PROVIDERS: claude-haiku
+          ANTHROPIC_SUMMARY_MODEL: claude-haiku-5-5
+        run: java -jar app/target/pr-review-bot.jar github-event

@@ -36,7 +36,12 @@ class ConfigBindingTest {
         assertThat(p.providers()).isEmpty();
         assertThat(p.review().strategy()).isEqualTo("single");
         assertThat(p.review().providers()).containsExactly("claude-opus");
-        assertThat(p.review().minSeverity()).isEqualTo(Severity.MINOR);
+        assertThat(p.review().minSeverity()).isEqualTo(Severity.NIT);
+        assertThat(p.review().inlineMinSeverity()).isEqualTo(Severity.MINOR);
+        assertThat(p.review().mention()).isEqualTo("@reviewbot");
+        assertThat(p.review().incremental()).isTrue();
+        assertThat(p.summary().updateDescription()).isTrue();
+        assertThat(p.chat().enabled()).isTrue();
         assertThat(p.review().maxComments()).isEqualTo(25);
         assertThat(p.review().ignore()).contains("**/package-lock.json", "**/*.min.js");
         assertThat(p.review().triggerPhrase()).isEqualTo("@reviewbot review");

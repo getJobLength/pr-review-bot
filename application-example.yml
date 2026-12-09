@@ -106,10 +106,15 @@ reviewbot:
     strategy: ensemble
     providers: [claude-opus, gpt, gemini]
     judge: claude-opus                 # optional, ensemble only
-    min-severity: minor                # critical | major | minor | nit
-    max-comments: 25
+    min-severity: nit                  # drop findings below this: critical | major | minor | nit
+    inline-min-severity: minor         # at or above: inline comment; below: "Nitpick comments" in the summary
+    max-comments: 25                   # inline comments per review
+    max-nitpicks: 30
+    profile: chill                     # chill | assertive (a repo's .reviewbot.yml can override)
+    incremental: true                  # after the first review, only review newly pushed commits
     max-diff-tokens-per-batch: 24000
     line-snap-distance: 5
+    mention: "@reviewbot"              # "@reviewbot pause", "@reviewbot why ...?", ...
     trigger-phrase: "@reviewbot review"
     post-inline: true
     skip-drafts: true
@@ -129,6 +134,14 @@ reviewbot:
     strategy: fallback
     providers: [claude-haiku, gemini]
     max-diff-tokens: 48000
+    update-description: true           # "Summary by AI review" section in the PR description
+    sequence-diagrams: true            # Mermaid diagram in the walkthrough (GitHub renders it)
+
+  # ---------------------------------------------------------------- answers in comment threads
+  chat:
+    enabled: true
+    providers: [claude-sonnet]         # empty = the review providers
+    max-context-tokens: 24000
 
   # ---------------------------------------------------------------- codebase context
   context:

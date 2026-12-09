@@ -10,6 +10,7 @@ import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.PullRequestHost;
 import dev.reviewbot.host.PullRequestInfo;
 import dev.reviewbot.review.Finding;
+import dev.reviewbot.review.Markers;
 import dev.reviewbot.review.ReviewOutcome;
 import dev.reviewbot.review.Severity;
 import java.io.IOException;
@@ -142,11 +143,92 @@ public class GitHubHost implements PullRequestHost {
         List<HostComment> result = new ArrayList<>();
         forEachPage(ref, repo(ref).pathSegment("issues", String.valueOf(ref.number()), "comments")
                 .queryParam("per_page", 100).build().toUri(),
-                c -> result.add(new HostComment(c.path("id").asLong(), c.path("body").asText(""), null, null, false)));
+                c -> result.add(new HostComment(c.path("id").asLong(), c.path("body").asText(""), null, null, false,
+                        null, c.path("user").path("login").asText(""))));
         forEachPage(ref, pull(ref).pathSegment("comments").queryParam("per_page", 100).build().toUri(),
                 c -> result.add(new HostComment(c.path("id").asLong(), c.path("body").asText(""),
-                        c.path("path").asText(null), c.path("line").isNumber() ? c.path("line").asInt() : null, false)));
+                        c.path("path").asText(null), c.path("line").isNumber() ? c.path("line").asInt() : null, false,
+                        c.path("in_reply_to_id").isNumber() ? c.path("in_reply_to_id").asLong() : null,
+                        c.path("user").path("login").asText(""))));
         return result;
+    }
+
+    /** Thread replies for review comments ({@code POST /pulls/{n}/comments/{id}/replies}); conversation comments otherwise. */
+    @Override
+    public long replyToComment(PrRef ref, HostComment threadRoot, String markdown) {
+        if (!threadRoot.isInline()) {
+            return createComment(ref, markdown);
+        }
+        URI uri = pull(ref).pathSegment("comments", String.valueOf(threadRoot.id()), "replies").build().toUri();
+        return json(send(ref, HttpMethod.POST, uri, mapper.createObjectNode().put("body", markdown)), "reply to comment")
+                .path("id").asLong(-1);
+    }
+
+    /** {@code GET /compare/{from}...{to}} as a diff: the changes pushed since the last review. */
+    @Override
+    public Optional<String> getIncrementalDiff(PrRef ref, String fromCommit, String toCommit) {
+        URI uri = repo(ref).pathSegment("compare", fromCommit + "..." + toCommit).build().toUri();
+        GitHubApi.Response response = get(ref, uri, "application/vnd.github.diff");
+        if (!response.ok()) {
+            log.info("Compare {}...{} for {} failed (HTTP {})", fromCommit, toCommit, ref, response.status());
+            return Optional.empty();
+        }
+        return Optional.of(response.body());
+    }
+
+    @Override
+    public boolean updateDescription(PrRef ref, PullRequestInfo pr, String description) {
+        GitHubApi.check(send(ref, HttpMethod.PATCH, pull(ref).build().toUri(),
+                mapper.createObjectNode().put("body", description)), "update description");
+        return true;
+    }
+
+    /** Resolves the bot's unresolved review threads through the GraphQL API (REST has no endpoint for it). */
+    @Override
+    public int resolveBotComments(PrRef ref) {
+        ObjectNode query = mapper.createObjectNode();
+        query.put("query", """
+                query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { body } } } }
+                    }
+                  }
+                }""");
+        query.putObject("variables").put("owner", ref.owner()).put("name", ref.repo()).put("number", ref.number());
+        JsonNode threads = graphql(ref, query).path("data").path("repository").path("pullRequest").path("reviewThreads")
+                .path("nodes");
+        int resolved = 0;
+        for (JsonNode thread : threads) {
+            String firstBody = thread.path("comments").path("nodes").path(0).path("body").asText("");
+            if (thread.path("isResolved").asBoolean(true) || Markers.findingFingerprint(firstBody).isEmpty()) {
+                continue;
+            }
+            ObjectNode mutation = mapper.createObjectNode();
+            mutation.put("query", "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }");
+            mutation.putObject("variables").put("id", thread.path("id").asText());
+            try {
+                graphql(ref, mutation);
+                resolved++;
+            } catch (RuntimeException e) {
+                log.warn("Resolving thread {} on {} failed: {}", thread.path("id").asText(), ref, e.getMessage());
+            }
+        }
+        return resolved;
+    }
+
+    private JsonNode graphql(PrRef ref, ObjectNode body) {
+        JsonNode json = json(api.send(HttpMethod.POST, api.graphqlUri(), auth.authorization(ref.owner(), ref.repo()),
+                null, body), "GraphQL");
+        if (json.has("errors") && json.path("errors").size() > 0) {
+            throw new GitHubException(200, "GraphQL error: " + json.path("errors").path(0).path("message").asText());
+        }
+        return json;
+    }
+
+    @Override
+    public boolean supportsRichMarkdown() {
+        return true;
     }
 
     /**

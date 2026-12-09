@@ -155,4 +155,43 @@ class BitbucketClientTest {
         assertThatThrownBy(() -> c.searchCode("acme", "shop", "other", 3))
                 .isInstanceOfSatisfying(BitbucketException.class, e -> assertThat(e.status()).isEqualTo(403));
     }
+
+    @Test
+    void repliesWithParentRangeDiffDescriptionAndResolve() {
+        server.expect(requestTo(PR + "/comments"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.content.raw").value("answer"))
+                .andExpect(jsonPath("$.parent.id").value(55))
+                .andRespond(withSuccess("{\"id\":56}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(API + "/repositories/acme/shop/diff/bbb222..aaa111"))
+                .andRespond(withSuccess("diff --git a/x b/x\n", MediaType.TEXT_PLAIN));
+        server.expect(requestTo(PR))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.title").value("Title"))
+                .andExpect(jsonPath("$.description").value("New description"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(PR + "/comments/55/resolve"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        BitbucketClient c = client(Map.of());
+        assertThat(c.createReply("acme", "shop", 7, 55, "answer")).isEqualTo(56);
+        assertThat(c.getCommitRangeDiff("acme", "shop", "aaa111", "bbb222")).contains("diff --git a/x b/x\n");
+        c.updateDescription("acme", "shop", 7, "Title", "New description");
+        c.resolveComment("acme", "shop", 7, 55);
+        server.verify();
+    }
+
+    @Test
+    void commentsCarryParentAndAuthor() {
+        server.expect(requestTo(PR + "/comments?pagelen=100")).andRespond(withSuccess("""
+                {"values":[{"id":2,"content":{"raw":"why?"},"parent":{"id":1},"user":{"display_name":"Dana"},
+                            "inline":{"path":"src/A.java","to":4}}]}
+                """, MediaType.APPLICATION_JSON));
+        HostComment c = client(Map.of()).listComments("acme", "shop", 7).getFirst();
+        assertThat(c.parentId()).isEqualTo(1L);
+        assertThat(c.author()).isEqualTo("Dana");
+        assertThat(c.isInline()).isTrue();
+        server.verify();
+    }
 }

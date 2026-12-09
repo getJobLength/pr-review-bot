@@ -137,12 +137,45 @@ public class BitbucketClient {
                         c.path("content").path("raw").asText(""),
                         hasInline ? inline.path("path").asText(null) : null,
                         inline.path("to").isNumber() ? inline.path("to").asInt() : null,
-                        c.path("deleted").asBoolean(false)));
+                        c.path("deleted").asBoolean(false),
+                        c.path("parent").path("id").isNumber() ? c.path("parent").path("id").asLong() : null,
+                        c.path("user").path("display_name").asText(c.path("user").path("nickname").asText(""))));
             }
             String n = json.path("next").asText(null);
             next = n == null || n.isBlank() ? null : URI.create(n);
         }
         return result;
+    }
+
+    /** A reply in the thread of {@code parentId}. */
+    public long createReply(String workspace, String repo, long prId, long parentId, String markdown) {
+        ObjectNode body = mapper.createObjectNode();
+        body.putObject("content").put("raw", markdown);
+        body.putObject("parent").put("id", parentId);
+        return postComment(workspace, repo, prId, body);
+    }
+
+    /** Diff between two commits ({@code /diff/{to}..{from}}: changes in {@code to} relative to {@code from}). */
+    public Optional<String> getCommitRangeDiff(String workspace, String repo, String fromCommit, String toCommit) {
+        return getText(repoUri(workspace, repo).pathSegment("diff", toCommit + ".." + fromCommit).build().toUri());
+    }
+
+    public void updateDescription(String workspace, String repo, long prId, String title, String description) {
+        ObjectNode body = mapper.createObjectNode();
+        body.put("title", title);
+        body.put("description", description);
+        URI uri = prUri(workspace, repo, prId).build().toUri();
+        call(() -> rest.put().uri(uri).contentType(MediaType.APPLICATION_JSON).body(body).retrieve()
+                .onStatus(s -> s.isError(), (req, res) -> { throw error(req.getURI(), res); })
+                .toBodilessEntity());
+    }
+
+    /** Marks a comment thread as resolved ({@code POST .../comments/{id}/resolve}). */
+    public void resolveComment(String workspace, String repo, long prId, long commentId) {
+        URI uri = prUri(workspace, repo, prId).pathSegment("comments", String.valueOf(commentId), "resolve").build().toUri();
+        call(() -> rest.post().uri(uri).retrieve()
+                .onStatus(s -> s.isError(), (req, res) -> { throw error(req.getURI(), res); })
+                .toBodilessEntity());
     }
 
     public long createComment(String workspace, String repo, long prId, String markdown) {
