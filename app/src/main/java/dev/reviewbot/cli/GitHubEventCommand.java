@@ -6,9 +6,11 @@ import dev.reviewbot.config.ReviewBotProperties;
 import dev.reviewbot.host.HostRegistry;
 import dev.reviewbot.host.PrRef;
 import dev.reviewbot.host.PullRequestHost;
+import dev.reviewbot.llm.LlmException;
 import dev.reviewbot.review.BotCommand;
 import dev.reviewbot.review.ConversationService;
 import dev.reviewbot.review.Markers;
+import dev.reviewbot.review.ModelAccessException;
 import dev.reviewbot.review.ReviewEngine;
 import dev.reviewbot.review.ReviewEngine.Mode;
 import dev.reviewbot.review.ReviewOutcome;
@@ -84,10 +86,16 @@ public class GitHubEventCommand implements CommandLineRunner, ExitCodeGenerator 
         }
         try {
             exitCode = handle(event, mapper.readTree(Files.readString(Path.of(path))));
+        } catch (ModelAccessException e) {
+            exitCode = accessProblem(e.getMessage());
         } catch (IOException e) {
             out.println("Cannot read the event payload " + path + ": " + e.getMessage());
             exitCode = 2;
         } catch (RuntimeException e) {
+            if (LlmException.isAccessProblem(e)) { // for example a question or chat reply
+                exitCode = accessProblem(ModelAccessException.MESSAGE + " (" + e.getMessage() + ")");
+                return;
+            }
             out.println("Failed: " + e.getMessage());
             exitCode = 1;
         }
@@ -161,7 +169,20 @@ public class GitHubEventCommand implements CommandLineRunner, ExitCodeGenerator 
     }
 
     private int review(PullRequestHost host, PrRef ref, Mode mode) {
-        ReviewOutcome outcome = engine.run(host, ref, new ReviewEngine.Options(mode, false));
+        ReviewOutcome outcome;
+        try {
+            outcome = engine.run(host, ref, new ReviewEngine.Options(mode, false));
+        } catch (ModelAccessException e) {
+            try {
+                host.publishSkipped(ref, host.getPullRequest(ref), ModelAccessException.MESSAGE,
+                        "The model provider refused the request (invalid or expired API key, or no credit left), so "
+                                + "nothing was posted. Update the API key secret or add credit, then push again or "
+                                + "comment `" + properties.review().mention() + " review`.");
+            } catch (RuntimeException ignored) {
+                // the notice is best effort
+            }
+            throw e;
+        }
         if (outcome.isSkipped()) {
             return ignore(outcome.skippedReason());
         }
@@ -172,6 +193,13 @@ public class GitHubEventCommand implements CommandLineRunner, ExitCodeGenerator 
             out.println("The review is incomplete: " + outcome.reviewErrors() + " batch(es) failed (see the log above)");
             return 1;
         }
+        return 0;
+    }
+
+    /** A bad key or no credit is a setup problem, not a failed build: warn in the workflow log and exit 0. */
+    private int accessProblem(String message) {
+        out.println("::warning title=AI review skipped::" + message.replace("\n", " "));
+        out.println(message);
         return 0;
     }
 

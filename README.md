@@ -144,6 +144,10 @@ pull request pushes get an (incremental) review, and comments get commands, answ
 `github-actions[bot]` using the job's `GITHUB_TOKEN`. Pull requests from forks and comments from people without write
 access are skipped. Comment-triggered runs only start once the workflow file is on the default branch.
 
+If the provider refuses the key (invalid, expired or revoked) or the account has no credit left, the bot posts nothing,
+sets the check to neutral with "AI review skipped: API key invalid or out of credit", logs a workflow warning and exits
+0, so the workflow stays green. Fix the secret or add credit, then push again or comment `@reviewbot review`.
+
 ## Configuration
 
 All settings live under `reviewbot.*` in `application.yml` and are bound to `@ConfigurationProperties` records

@@ -78,6 +78,12 @@ public interface PullRequestHost {
         return 0;
     }
 
+    /**
+     * Optional neutral platform status with a message, for a review that was skipped (for example because the model
+     * provider refused the API key). Failures must not break anything.
+     */
+    default void publishSkipped(PrRef ref, PullRequestInfo pr, String title, String text) {}
+
     /** Optional platform status (for example a GitHub check run). Failures must not break the review. */
     default void publishStatus(PrRef ref, PullRequestInfo pr, ReviewOutcome outcome) {}
 
