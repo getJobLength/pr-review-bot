@@ -8,6 +8,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 These are written up in [docs/STATUS.md](docs/STATUS.md), with a suggested merge order.
 
 ### Added
+- **Prompt caching** (#12): Anthropic requests cache the tool and system prompt. The cost report prices cache writes
+  and reads, which it previously billed at the full input price.
+- **Concurrency limit** (#13): optional `max-concurrent` per provider (`ANTHROPIC_MAX_CONCURRENT`).
 - **Static analysis** (#10): Checkstyle, PMD, SpotBugs and SARIF reports are matched to the lines a pull request adds.
   The results go to the model as context, and the ones the model did not already report are posted as findings
   attributed to the tool. Configured with `reviewbot.analysis.*` and `static_analysis` in `.reviewbot.yml`.
