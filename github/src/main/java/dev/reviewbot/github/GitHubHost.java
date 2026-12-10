@@ -425,6 +425,25 @@ public class GitHubHost implements PullRequestHost {
         GitHubApi.check(send(ref, HttpMethod.POST, repo(ref).pathSegment("check-runs").build().toUri(), body), "create check run");
     }
 
+    @Override
+    public void publishSkipped(PrRef ref, PullRequestInfo pr, String title, String text) {
+        if (!properties.checkRun() || pr.sourceCommit().isBlank()) {
+            return;
+        }
+        ObjectNode body = mapper.createObjectNode();
+        body.put("name", properties.checkRunName());
+        body.put("head_sha", pr.sourceCommit());
+        body.put("status", "completed");
+        body.put("conclusion", "neutral");
+        body.putObject("output").put("title", title).put("summary", text);
+        try {
+            GitHubApi.check(send(ref, HttpMethod.POST, repo(ref).pathSegment("check-runs").build().toUri(), body),
+                    "create check run");
+        } catch (RuntimeException e) {
+            log.warn("Could not create the skipped check run on {}: {}", ref, e.getMessage());
+        }
+    }
+
     String conclusion(ReviewOutcome outcome) {
         if (outcome.reviewErrors() > 0 && outcome.findings().isEmpty()) {
             return "neutral";

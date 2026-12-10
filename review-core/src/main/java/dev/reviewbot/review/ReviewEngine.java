@@ -188,11 +188,15 @@ public class ReviewEngine {
 
         List<Finding> raw = new ArrayList<>();
         int errors = 0;
+        Throwable accessProblem = null;
         for (CompletableFuture<List<Finding>> f : batchFutures) {
             try {
                 raw.addAll(f.join());
             } catch (CompletionException e) {
                 errors++;
+                if (accessProblem == null && dev.reviewbot.llm.LlmException.isAccessProblem(e)) {
+                    accessProblem = e.getCause() == null ? e : e.getCause();
+                }
                 log.error("Review batch failed for {}: {}", pr.key(), e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
             }
         }
@@ -204,6 +208,14 @@ public class ReviewEngine {
         } catch (CompletionException e) {
             summaryError = e.getCause() == null ? e.getMessage() : e.getCause().getMessage();
             log.error("Summary failed for {}: {}", pr.key(), summaryError);
+            if (accessProblem == null && dev.reviewbot.llm.LlmException.isAccessProblem(e)) {
+                accessProblem = e.getCause() == null ? e : e.getCause();
+            }
+        }
+        if (accessProblem != null && errors == batches.size() && summary == null) {
+            // Nothing came back and the provider refused the account: post nothing rather than an empty "incomplete"
+            // review. If another provider (summary, routing) still produced something, the partial review is posted.
+            throw new ModelAccessException(accessProblem.getMessage(), accessProblem);
         }
 
         Selection selection = select(raw, reviewable,

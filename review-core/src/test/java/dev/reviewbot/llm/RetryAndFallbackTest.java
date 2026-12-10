@@ -16,6 +16,19 @@ import org.junit.jupiter.api.Test;
 
 class RetryAndFallbackTest {
 
+    @org.junit.jupiter.api.Test
+    void recognisesAccountProblems() {
+        assertThat(LlmException.isAccessProblem(401, "HTTP 401: invalid x-api-key")).isTrue();
+        assertThat(LlmException.isAccessProblem(403, "")).isTrue();
+        assertThat(LlmException.isAccessProblem(400, "Your credit balance is too low")).isTrue();
+        assertThat(LlmException.isAccessProblem(400, "max_tokens too large")).isFalse();
+        assertThat(LlmException.isAccessProblem(500, "overloaded")).isFalse();
+        LlmException quota = new LlmException("gpt", 429, true, "insufficient_quota: You exceeded your current quota", null);
+        assertThat(quota.retryable()).isFalse();
+        assertThat(LlmException.isAccessProblem(new RuntimeException("all providers failed", quota))).isTrue();
+        assertThat(new LlmException("x", 429, true, "rate limited", null).retryable()).isTrue();
+    }
+
     private static final JsonSchema SCHEMA = new JsonSchema("s", "d", JsonNodeFactory.instance.objectNode());
     private final ReviewBotProperties.Retry retry = TestSupport.properties(Map.of(
             "reviewbot.retry.max-attempts", "3",

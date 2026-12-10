@@ -168,6 +168,16 @@ public class ReviewService {
             } else {
                 log.info("Review of {} done ({}): {} findings", request.key(), request.reason(), outcome.findings().size());
             }
+        } catch (ModelAccessException e) {
+            log.warn("{} on {}", e.getMessage(), request.key());
+            try {
+                var host = hosts.get(request.platform());
+                host.publishSkipped(request.ref(), host.getPullRequest(request.ref()), ModelAccessException.MESSAGE,
+                        "The model provider refused the request (invalid or expired API key, or no credit left), so "
+                                + "nothing was posted.");
+            } catch (RuntimeException ignored) {
+                // best effort
+            }
         } catch (RuntimeException e) {
             log.error("Review of {} failed: {}", request.key(), e.getMessage(), e);
         }

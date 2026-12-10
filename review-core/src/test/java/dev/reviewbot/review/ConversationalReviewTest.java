@@ -62,6 +62,9 @@ class ConversationalReviewTest {
     private ConversationService conversation;
     private CommentFormatter formatter;
 
+    private volatile RuntimeException modelError;
+    private volatile boolean summaryStillWorks;
+
     private final LlmProvider model = new LlmProvider() {
         @Override
         public String name() {
@@ -70,6 +73,9 @@ class ConversationalReviewTest {
 
         @Override
         public JsonNode completeJson(String system, String user, JsonSchema schema) {
+            if (modelError != null && !(summaryStillWorks && schema.name().equals(ReviewSchemas.SUMMARY.name()))) {
+                throw modelError;
+            }
             try {
                 if (schema.name().equals(ReviewSchemas.SUMMARY.name())) {
                     return M.readTree("""
@@ -186,6 +192,27 @@ class ConversationalReviewTest {
         run(Mode.AUTO);
         assertThat(host.summaryBody()).doesNotContain("<details>", "```mermaid").contains("**🧹 Nitpick comments (1)**");
         assertThat(host.inlinePosted.getFirst().body()).doesNotContain("Prompt for AI agents");
+    }
+
+    @Test
+    void anInvalidKeyOrNoCreditPostsNothing() {
+        modelError = new dev.reviewbot.llm.LlmException("fake", 400, false,
+                "HTTP 400: Your credit balance is too low to access the Anthropic API.", null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> run(Mode.AUTO))
+                .isInstanceOf(ModelAccessException.class)
+                .hasMessageStartingWith("AI review skipped: API key invalid or out of credit");
+        assertThat(host.comments).isEmpty();
+        assertThat(host.inlinePosted).isEmpty();
+        assertThat(host.descriptions).isEmpty();
+    }
+
+    @Test
+    void anAccessErrorOfOneProviderStillPostsWhatTheOthersProduced() {
+        modelError = new dev.reviewbot.llm.LlmException("fake", 401, false, "HTTP 401: invalid x-api-key", null);
+        summaryStillWorks = true;
+        ReviewOutcome outcome = run(Mode.AUTO);
+        assertThat(outcome.reviewErrors()).isEqualTo(1);
+        assertThat(host.summaryBody()).contains("Adds a raw SQL lookup.");
     }
 
     @Test

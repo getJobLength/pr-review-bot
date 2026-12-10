@@ -67,6 +67,23 @@ class GitHubEventCommandTest {
     }
 
     @Test
+    void anInvalidKeyOrNoCreditEndsNeutralWithoutFailingTheWorkflow(@TempDir Path dir) throws Exception {
+        Path payload = dir.resolve("event.json");
+        Files.writeString(payload, "{\"action\":\"synchronize\"," + REPO + ",\"pull_request\":{\"number\":4,\"draft\":false}}");
+        GitHubEventCommand c = command(Map.of("GITHUB_EVENT_NAME", "pull_request", "GITHUB_EVENT_PATH", payload.toString()));
+        PullRequestInfo pr = new PullRequestInfo("octo", "app", 4, "", "", "", "open", false, "", "abc", "", "");
+        when(github.getPullRequest(REF)).thenReturn(pr);
+        when(engine.run(any(), any(), any())).thenThrow(new dev.reviewbot.review.ModelAccessException("HTTP 401",
+                new dev.reviewbot.llm.LlmException("claude", 401, false, "HTTP 401: invalid x-api-key", null)));
+
+        c.run("github-event");
+
+        assertThat(c.getExitCode()).isZero();
+        verify(github).publishSkipped(eq(REF), eq(pr), eq("AI review skipped: API key invalid or out of credit"), any());
+        assertThat(output()).contains("::warning title=AI review skipped::AI review skipped: API key invalid or out of credit");
+    }
+
+    @Test
     void draftsClosedActionsAndOtherCommandsAreIgnored() throws Exception {
         GitHubEventCommand c = command(Map.of());
         assertThat(c.handle("pull_request", M.readTree("{\"action\":\"opened\"," + REPO + ",\"pull_request\":{\"number\":4,\"draft\":true}}"))).isZero();
