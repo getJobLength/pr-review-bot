@@ -23,6 +23,11 @@ You can talk to it in the PR: reply in one of its threads to ask a question or p
 (`@reviewbot why is this unsafe?`), or use commands such as `@reviewbot full review`, `@reviewbot pause` and
 `@reviewbot resolve` (see [Conversations and commands](#conversations-and-commands)).
 
+It also keeps track of what it costs (tokens and dollars per review, an optional budget per review, and routing of
+small changes to a cheaper model; see [Cost control](#cost-control)) and, on later pushes, replies "✅ Addressed in
+&lt;commit&gt;" to its own comments that the new commits fixed. What changed between versions is in
+[CHANGELOG.md](CHANGELOG.md); [docs/STATUS.md](docs/STATUS.md) lists open work.
+
 Tech: Java 21, Spring Boot 3.5, Maven (wrapper included), the official `anthropic-java` and `openai-java` SDKs,
 Jackson, and virtual threads for parallel model calls.
 
@@ -437,17 +442,15 @@ reviews with a fake model against mocked Bitbucket and GitHub APIs.
 
 - **Embeddings index** (Greptile-style): index the repository (chunks + embeddings, maybe a code graph) per default
   branch, keep it current on push webhooks, and retrieve semantically related code through a `ContextProvider`.
-- **Learnings**: remember "won't fix" / "we do it this way" replies per repository (needs a small database) and feed
-  them into later reviews.
-- **Auto-resolve fixed findings**: on incremental reviews, resolve threads whose lines were changed and no longer have
-  the problem.
-- **Static analysis**: run linters (Checkstyle, PMD, ESLint, Semgrep, ...) and let the model triage their output.
+- **Learnings** and **static analysis** are in open pull requests (see [docs/STATUS.md](docs/STATUS.md)). Next steps
+  there: learnings for Bitbucket (a repository-level note), and running analyzers in the bot instead of only reading
+  their reports.
 - **Generate docstrings / unit tests** commands that open a follow-up PR.
 - **Bitbucket Data Center / Server** support (REST 1.0 API, different auth and webhook formats).
 - **Code Insights reports**: publish findings as a Bitbucket Code Insights report with annotations, as an alternative
   to comments, and optionally a merge check.
-- Per-repo strategy overrides, cost and token accounting, persistent state (database) for multi-instance deployments,
-  a concurrency limit for model calls.
+- Per-repo strategy overrides, persistent state (database) for multi-instance deployments, a concurrency limit for
+  model calls.
 
 ## Known limitations
 
@@ -459,5 +462,9 @@ reviews with a fake model against mocked Bitbucket and GitHub APIs.
   display as ordinary code blocks.
 - GitHub code search returns fragments without line numbers and only for the default branch.
 - Bitbucket does not render `<details>` or Mermaid, so the summary there uses plain sections and has no diagram.
+- Auto-resolve only replies "Addressed in &lt;commit&gt;"; people resolve the threads. (The Actions `GITHUB_TOKEN` cannot
+  resolve review threads, and resolving was kept off on purpose so no extra permissions are needed.)
+- Bitbucket Cloud support is covered by tests against mocked API responses but has not been run against a live
+  workspace yet.
 - After a force push, incremental diffs may include more than the new commits (GitHub compares from the merge base)
   or be unavailable; the bot then reviews all changes.
