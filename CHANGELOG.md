@@ -1,11 +1,11 @@
 # Changelog
 
-All notable changes to pr-review-bot. The project has no tagged releases yet; entries are grouped by pull request.
+All notable changes to pr-review-bot. Entries are grouped by pull request.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased (open pull requests)
+## 1.0.0 (2026-12-10)
 
-These are written up in [docs/STATUS.md](docs/STATUS.md), with a suggested merge order.
+First tagged release. Includes everything below.
 
 ### Added
 - **Prompt caching** (#12): Anthropic requests cache the tool and system prompt. The cost report prices cache writes
