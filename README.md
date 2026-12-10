@@ -256,6 +256,12 @@ Every model response's token usage is recorded, and the summary's review details
 | `cost.routing.risky-paths` | security, auth, crypto, DB migrations | Globs that always get the large providers |
 | `cost.max-per-review` | none | USD budget per review: above the estimate the small providers are used; if they are still over, the review is skipped |
 
+Anthropic requests use **prompt caching**: the tool definition and system prompt (instructions, repository guidelines)
+are marked cacheable, so a retry, or another review of the same repository within five minutes (a push of fixes, a
+comment command), reads them at a tenth of the input price. Cache writes cost 1.25 times the input price, and both are
+priced that way in the cost report ("12,345 input (6,000 from cache) + ..."). The per-batch diff is never cached,
+because it differs on every call, and the batches of one review start together, so they do not share a cache entry.
+
 Medium-sized changes use `review.providers`. The GitHub Actions workflow turns routing on.
 
 ### Repository guidelines

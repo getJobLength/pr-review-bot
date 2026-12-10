@@ -114,6 +114,12 @@ class CostControlTest {
                 "$0.1800 (31,000 input + 3,100 output tokens; claude-opus-5-5 ×2, claude-haiku-9; no price for claude-haiku-9)");
         assertThat(p.cost().priceOf("claude-sonnet-5-5-20261201")).isPresent();
         assertThat(CostReport.EMPTY.describe()).isEmpty();
+
+        // Prompt cache: 2,000 uncached at $4/M, 2,000 written at 1.25x, 6,000 read at 0.1x, 1,000 output at $20/M.
+        CostReport cached = CostReport.of(List.of(new TokenUsage("opus", "claude-opus-5-5", 10_000, 1_000, 2_000, 6_000)),
+                p.cost(), "");
+        assertThat(cached.cost()).isCloseTo(0.0404, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(cached.describe()).isEqualTo("$0.0404 (10,000 input (6,000 from cache) + 1,000 output tokens; claude-opus-5-5)");
     }
 
     @Test

@@ -165,12 +165,23 @@ public record ReviewBotProperties(
      */
     public record Price(double input, double output, Long longContextAbove, Double longInput, Double longOutput) {
 
+        /** Price multipliers for prompt caching (Anthropic, 5-minute cache): writes 1.25x, reads 0.1x the input price. */
+        public static final double CACHE_WRITE_FACTOR = 1.25;
+        public static final double CACHE_READ_FACTOR = 0.1;
+
         /** USD for one call. */
         public double cost(long inputTokens, long outputTokens) {
+            return cost(inputTokens, outputTokens, 0, 0);
+        }
+
+        /** USD for one call; {@code inputTokens} includes the cache writes and reads. */
+        public double cost(long inputTokens, long outputTokens, long cacheWriteTokens, long cacheReadTokens) {
             boolean longContext = longContextAbove != null && inputTokens > longContextAbove;
             double in = longContext && longInput != null ? longInput : input;
             double out = longContext && longOutput != null ? longOutput : output;
-            return (inputTokens * in + outputTokens * out) / 1_000_000d;
+            long uncached = Math.max(0, inputTokens - cacheWriteTokens - cacheReadTokens);
+            double inputCost = uncached * in + cacheWriteTokens * in * CACHE_WRITE_FACTOR + cacheReadTokens * in * CACHE_READ_FACTOR;
+            return (inputCost + outputTokens * out) / 1_000_000d;
         }
     }
 

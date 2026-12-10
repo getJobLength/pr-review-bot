@@ -133,7 +133,10 @@ class SdkProvidersTest {
         JsonNode body = req.body();
         assertThat(body.path("model").asText()).isEqualTo("test-model");
         assertThat(body.path("max_tokens").asInt()).isEqualTo(1234);
-        assertThat(body.path("system").asText()).startsWith("system prompt");
+        // One cached system block (the tool renders before it, so both are cached together).
+        assertThat(body.path("system")).hasSize(1);
+        assertThat(body.path("system").get(0).path("text").asText()).startsWith("system prompt");
+        assertThat(body.path("system").get(0).path("cache_control").path("type").asText()).isEqualTo("ephemeral");
         assertThat(body.path("messages").get(0).path("content").asText()).isEqualTo("user prompt");
         assertThat(body.path("tool_choice").path("type").asText()).isEqualTo("auto");
         assertThat(body.path("tool_choice").path("disable_parallel_tool_use").asBoolean()).isTrue();
@@ -144,6 +147,22 @@ class SdkProvidersTest {
         assertThat(tool.path("input_schema").path("required").get(0).asText()).isEqualTo("findings");
         assertThat(tool.path("input_schema").path("additionalProperties").asBoolean(true)).isFalse();
         assertThat(tool.path("input_schema").path("properties").path("findings").path("type").asText()).isEqualTo("array");
+    }
+
+    @Test
+    void anthropicRecordsPromptCacheUsage() {
+        responses.add(new Canned(200, """
+                {"id":"msg_1","type":"message","role":"assistant","model":"test-model",
+                 "content":[{"type":"tool_use","id":"toolu_1","name":"submit_review_findings","input":{"findings":[]}}],
+                 "stop_reason":"tool_use","stop_sequence":null,
+                 "usage":{"input_tokens":100,"output_tokens":20,"cache_creation_input_tokens":300,
+                          "cache_read_input_tokens":600}}
+                """));
+        LlmProvider p = LlmProviderFactory.sdk().create("claude", provider("anthropic", baseUrl(), null));
+        try (UsageLedger ledger = UsageLedger.open()) {
+            p.completeJson("s", "u", ReviewSchemas.FINDINGS);
+            assertThat(ledger.entries()).containsExactly(new TokenUsage("claude", "test-model", 1000, 20, 300, 600));
+        }
     }
 
     @Test
