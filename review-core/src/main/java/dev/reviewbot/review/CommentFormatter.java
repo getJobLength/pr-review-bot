@@ -235,6 +235,10 @@ public class CommentFormatter {
         if (!outcome.cost().route().isEmpty()) {
             d.append("- **Model routing:** ").append(outcome.cost().route()).append('\n');
         }
+        String analysis = outcome.analysis().describe();
+        if (!analysis.isEmpty()) {
+            d.append("- **Static analysis:** ").append(analysis).append('\n');
+        }
         String cost = outcome.cost().describe();
         if (!cost.isEmpty()) {
             d.append("- **Cost:** ").append(cost).append('\n');

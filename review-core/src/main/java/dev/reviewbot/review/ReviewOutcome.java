@@ -13,6 +13,7 @@ import java.util.List;
  * @param scope           what was reviewed, for example "all changes" or "commits abc123..def456"
  * @param filesReviewed   number of files sent to the reviewers
  * @param cost            tokens used, their cost and the model routing decision
+ * @param analysis        what static analysis contributed
  * @param autoResolved    earlier bot comments that newer commits fixed (replied to, and resolved where the host allows) in this run
  */
 public record ReviewOutcome(
@@ -32,7 +33,8 @@ public record ReviewOutcome(
         String scope,
         int filesReviewed,
         CostReport cost,
-        int autoResolved) {
+        int autoResolved,
+        dev.reviewbot.analysis.StaticAnalysisReport analysis) {
 
     public ReviewOutcome {
         findings = List.copyOf(findings);
@@ -41,6 +43,7 @@ public record ReviewOutcome(
         outsideDiff = outsideDiff == null ? List.of() : List.copyOf(outsideDiff);
         scope = scope == null ? "" : scope;
         cost = cost == null ? CostReport.EMPTY : cost;
+        analysis = analysis == null ? dev.reviewbot.analysis.StaticAnalysisReport.NONE : analysis;
     }
 
     public ReviewOutcome(PullRequestInfo pr, PrSummary summary, String summaryError, List<Finding> findings,
@@ -48,7 +51,7 @@ public record ReviewOutcome(
             String reviewModels, String skippedReason, List<Finding> nitpicks, List<Finding> outsideDiff, String scope,
             int filesReviewed) {
         this(pr, summary, summaryError, findings, notPostedInline, droppedFindings, ignoredFiles, reviewErrors,
-                minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, CostReport.EMPTY, 0);
+                minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, CostReport.EMPTY, 0, null);
     }
 
     public ReviewOutcome(PullRequestInfo pr, PrSummary summary, String summaryError, List<Finding> findings,
@@ -69,18 +72,24 @@ public record ReviewOutcome(
     public ReviewOutcome withNotPostedInline(List<Finding> notPosted) {
         return new ReviewOutcome(pr, summary, summaryError, findings, notPosted, droppedFindings, ignoredFiles,
                 reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, cost,
-                autoResolved);
+                autoResolved, analysis);
     }
 
     public ReviewOutcome withAutoResolved(int resolved) {
         return new ReviewOutcome(pr, summary, summaryError, findings, notPostedInline, droppedFindings, ignoredFiles,
                 reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, cost,
-                resolved);
+                resolved, analysis);
     }
 
     public ReviewOutcome withCost(CostReport report) {
         return new ReviewOutcome(pr, summary, summaryError, findings, notPostedInline, droppedFindings, ignoredFiles,
                 reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, report,
-                autoResolved);
+                autoResolved, analysis);
+    }
+
+    public ReviewOutcome withAnalysis(dev.reviewbot.analysis.StaticAnalysisReport report) {
+        return new ReviewOutcome(pr, summary, summaryError, findings, notPostedInline, droppedFindings, ignoredFiles,
+                reviewErrors, minSeverity, reviewModels, skippedReason, nitpicks, outsideDiff, scope, filesReviewed, cost,
+                autoResolved, report);
     }
 }

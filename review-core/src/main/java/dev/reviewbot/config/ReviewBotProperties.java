@@ -21,7 +21,8 @@ public record ReviewBotProperties(
         @DefaultValue Chat chat,
         @DefaultValue Learnings learnings,
         @DefaultValue Cost cost,
-        @DefaultValue Retry retry) {
+        @DefaultValue Retry retry,
+        @DefaultValue Analysis analysis) {
 
     public ReviewBotProperties {
         providers = providers == null ? Map.of() : Map.copyOf(providers);
@@ -222,6 +223,28 @@ public record ReviewBotProperties(
             smallProviders = smallProviders == null ? List.of() : List.copyOf(smallProviders);
             largeProviders = largeProviders == null ? List.of() : List.copyOf(largeProviders);
             riskyPaths = riskyPaths == null ? List.of() : List.copyOf(riskyPaths);
+        }
+    }
+
+    /**
+     * Static analysis results (Checkstyle, PMD, SpotBugs, any SARIF) read from report files after a build, for
+     * example in GitHub Actions. Results on changed lines are given to the model as context and, unless the model
+     * already reported them, posted as findings attributed to the tool.
+     *
+     * @param reports     report globs relative to {@code root}, for example {@code **}{@code /target/pmd.xml}
+     * @param root        workspace root; empty means {@code GITHUB_WORKSPACE}, else the working directory
+     * @param minSeverity results below this are not posted (they still reach the model)
+     * @param maxFindings most results posted per review
+     */
+    public record Analysis(
+            @DefaultValue("true") boolean enabled,
+            List<String> reports,
+            @DefaultValue("") String root,
+            @DefaultValue("minor") String minSeverity,
+            @DefaultValue("20") int maxFindings) {
+
+        public Analysis {
+            reports = reports == null ? List.of() : List.copyOf(reports);
         }
     }
 
