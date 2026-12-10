@@ -27,6 +27,11 @@ public record RepoGuidelines(String instructions, List<String> ignore, List<Path
         this(instructions, ignore, List.of(), AutoReview.DEFAULT, null);
     }
 
+    /** The same guidelines with other instructions. */
+    public RepoGuidelines withInstructions(String newInstructions) {
+        return new RepoGuidelines(newInstructions, ignore, pathInstructions, autoReview, profile);
+    }
+
     public boolean isEmpty() {
         return instructions.isEmpty() && ignore.isEmpty() && pathInstructions.isEmpty();
     }

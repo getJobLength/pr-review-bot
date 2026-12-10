@@ -251,6 +251,8 @@ public class CommentFormatter {
                 + "| `" + mention + " pause` / `" + mention + " resume` | Stop or restart automatic reviews on this PR |\n"
                 + "| `" + mention + " summary` | Regenerate the summary in the PR description |\n"
                 + "| `" + mention + " resolve` | Resolve all review comments from the bot |\n"
+                + "| `" + mention + " learn: <rule>` | Remember a team preference for future reviews of this repository |\n"
+                + "| `" + mention + " learnings` / `" + mention + " forget <id>` | List or remove what I learned |\n"
                 + "| `" + mention + " help` | Show this list |\n"
                 + "| `" + mention + " <question>` | Ask about the PR; replies in a bot thread are answered too |\n"
                 + "| `" + mention + " ignore` in the PR description | Skip automatic reviews for this PR |";

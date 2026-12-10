@@ -103,6 +103,13 @@ reviewbot:
       large-providers: ${REVIEWBOT_ROUTING_LARGE_PROVIDERS:claude-opus}
       risky-paths: ${REVIEWBOT_ROUTING_RISKY_PATHS:**/security/**,**/auth/**,**/*Auth*.java,**/*Security*.java,**/*Crypto*.java,**/db/migration/**}
 
+  # Team preferences learned from review discussions (@reviewbot learn: ..., or a reply that rejects a finding
+  # because of a team convention). store: file (JSON under dir), host (a GitHub issue labelled "reviewbot"), none.
+  learnings:
+    store: ${REVIEWBOT_LEARNINGS_STORE:file}
+    dir: ${REVIEWBOT_LEARNINGS_DIR:data/learnings}
+    max-in-prompt: 40
+    from-replies: true
   summary:
     strategy: ${REVIEWBOT_SUMMARY_STRATEGY:single}
     providers: ${REVIEWBOT_SUMMARY_PROVIDERS:claude-haiku}

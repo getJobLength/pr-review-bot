@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /** What a comment asks the bot to do. */
 public enum BotCommand {
-    REVIEW, FULL_REVIEW, PAUSE, RESUME, SUMMARY, RESOLVE, HELP, CHAT, NONE;
+    REVIEW, FULL_REVIEW, PAUSE, RESUME, SUMMARY, RESOLVE, HELP, LEARN, LEARNINGS, FORGET, CHAT, NONE;
 
     private static final int MAX_COMMAND_WORDS = 4;
 
@@ -32,6 +32,9 @@ public enum BotCommand {
             return HELP;
         }
         String[] words = firstLine.split("\\s+");
+        if (words[0].equals("learn") || words[0].equals("learn:")) {
+            return LEARN; // the rule may be long: "@reviewbot learn: we use ..."
+        }
         if (words.length <= MAX_COMMAND_WORDS && rest.strip().lines().count() <= 1) {
             if (firstLine.startsWith("full review")) {
                 return FULL_REVIEW;
@@ -55,12 +58,32 @@ public enum BotCommand {
                 case "help" -> {
                     return HELP;
                 }
+                case "learnings" -> {
+                    return LEARNINGS;
+                }
+                case "forget" -> {
+                    return words.length == 2 ? FORGET : CHAT;
+                }
                 default -> {
                     // fall through to chat
                 }
             }
         }
         return CHAT;
+    }
+
+    /** The text after {@code <mention> <word>} in the comment (original case), for example the rule of a learn command. */
+    public static String argument(String body, String mention, String word) {
+        String text = visibleText(body);
+        int at = indexOfMention(text.toLowerCase(Locale.ROOT), mention.toLowerCase(Locale.ROOT));
+        if (at < 0) {
+            return "";
+        }
+        String rest = text.substring(at + mention.length()).replaceFirst("^[\\s,:;.!-]+", "");
+        if (rest.toLowerCase(Locale.ROOT).startsWith(word)) {
+            rest = rest.substring(word.length());
+        }
+        return rest.replaceFirst("^[\\s:,-]+", "").strip();
     }
 
     /** True when the text mentions the bot outside quotes and code. */

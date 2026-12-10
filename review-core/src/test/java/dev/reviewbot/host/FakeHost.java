@@ -143,6 +143,20 @@ public class FakeHost implements PullRequestHost {
         return c;
     }
 
+    /** Repository notes by key (on GitHub: issues). */
+    public final java.util.Map<String, String> notes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Override
+    public java.util.Optional<String> readRepoNote(PrRef ref, String key) {
+        return java.util.Optional.ofNullable(notes.get(key));
+    }
+
+    @Override
+    public boolean writeRepoNote(PrRef ref, String key, String title, String markdown) {
+        notes.put(key, "# " + title + "\n\n" + markdown);
+        return true;
+    }
+
     /** The current summary comment body, or null. */
     public String summaryBody() {
         return comments.stream().filter(c -> c.body().contains("reviewbot:summary")).reduce((a, b) -> b)

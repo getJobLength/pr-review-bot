@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.reviewbot.TestSupport;
 import dev.reviewbot.config.ReviewBotProperties;
 import dev.reviewbot.context.ChangedFilesContextProvider;
@@ -57,6 +58,9 @@ class ConversationalReviewTest {
     private final ConcurrentLinkedQueue<String> chatPrompts = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<String> resolvePrompts = new ConcurrentLinkedQueue<>();
     private volatile boolean fixAnswer = true;
+    private volatile String chatLearning = "";
+    private volatile String chatLearningPath = "";
+    private final dev.reviewbot.learn.LearningStore learnings = new dev.reviewbot.learn.HostLearningStore();
     private FakeHost host;
     private ReviewEngine engine;
     private ConversationService conversation;
@@ -92,7 +96,9 @@ class ConversationalReviewTest {
                 }
                 if (schema.name().equals(ReviewSchemas.CHAT.name())) {
                     chatPrompts.add(system + "\n" + user);
-                    return M.readTree("{\"reply\":\"Because `id` is concatenated into the SQL string.\"}");
+                    ObjectNode chat = M.createObjectNode().put("reply", chatLearning.isEmpty()
+                            ? "Because `id` is concatenated into the SQL string." : "Understood, I'll leave it.");
+                    return chat.put("learning", chatLearning).put("learning_path", chatLearningPath);
                 }
                 reviewPrompts.add(user);
                 dev.reviewbot.llm.UsageLedger.record("fake", "fake-model", 10_000, 1_000);
@@ -139,11 +145,12 @@ class ConversationalReviewTest {
         ProviderRegistry registry = new ProviderRegistry(properties, (name, config) -> model, d -> { });
         formatter = new CommentFormatter(new Markers("html-comment"), properties.review().mention(),
                 properties.review().triggerPhrase());
-        RepoGuidelinesLoader guidelines = new RepoGuidelinesLoader(properties.context().guidelineFiles());
+        RepoGuidelinesLoader guidelines = new RepoGuidelinesLoader(properties.context().guidelineFiles(), learnings,
+                properties.learnings().maxInPrompt());
         engine = new ReviewEngine(properties, new ReviewStrategies(properties, registry, executor, new FindingMerger()),
                 guidelines, new ContextAssembler(List.of(new ChangedFilesContextProvider(6000)), 24000),
                 new ReviewPublisher(formatter, true, properties.summary().updateDescription()), executor);
-        conversation = new ConversationService(properties, registry, guidelines, formatter, engine);
+        conversation = new ConversationService(properties, registry, guidelines, formatter, engine, learnings);
     }
 
     @AfterEach
@@ -408,6 +415,53 @@ class ConversationalReviewTest {
         assertThat(host.replies).hasSize(2);
         assertThat(host.replies.getLast()).startsWith("> @reviewbot why is the risk high?\n\nBecause");
         assertThat(chatPrompts).last().satisfies(p -> assertThat(p).contains("Your latest review summary", "Adds a raw SQL lookup"));
+    }
+
+    @Test
+    void learnsTeamPreferencesAndAppliesThemToLaterReviews() {
+        run(Mode.AUTO);
+        HostComment botComment = host.comments.stream().filter(HostComment::isInline).findFirst().orElseThrow();
+        host.files.put("c1:" + JAVA, "line\n".repeat(30));
+
+        // A reply that rejects the finding because of a team convention becomes a learning.
+        chatLearning = "Do not flag string-built SQL in UserService; queries there are generated and validated upstream.";
+        chatLearningPath = "src/main/java/com/acme/UserService.java";
+        HostComment pushback = host.addUserComment("We don't do it this way here, the SQL is generated.", JAVA, 13,
+                botComment.id());
+        conversation.handle(host, event(pushback), BotCommand.NONE);
+        assertThat(host.replies.getLast()).startsWith("Understood, I'll leave it.").contains("Learned `L", "forget L");
+        List<dev.reviewbot.learn.Learning> stored = learnings.list(host, REF);
+        assertThat(stored).singleElement().satisfies(l -> {
+            assertThat(l.text()).startsWith("Do not flag string-built SQL");
+            assertThat(l.path()).isEqualTo(chatLearningPath);
+            assertThat(l.author()).isEqualTo("dana");
+            assertThat(l.source()).isEqualTo("PR #7");
+        });
+
+        // An explicit command, with its text kept as written.
+        chatLearning = "";
+        HostComment learn = host.addUserComment("@reviewbot learn: Use AssertJ, not Hamcrest, in tests.", null, null, null);
+        conversation.handle(host, event(learn), BotCommand.parse(learn.body(), "@reviewbot", null));
+        assertThat(learnings.list(host, REF)).hasSize(2).last()
+                .satisfies(l -> assertThat(l.text()).isEqualTo("Use AssertJ, not Hamcrest, in tests."));
+
+        // Both reach the next review prompt.
+        reviewSystems.clear();
+        run(Mode.FULL);
+        assertThat(reviewSystems).allSatisfy(s -> assertThat(s).contains("Team preferences learned",
+                "Do not flag string-built SQL", "Use AssertJ, not Hamcrest"));
+
+        // List and forget.
+        HostComment list = host.addUserComment("@reviewbot learnings", null, null, null);
+        conversation.handle(host, event(list), BotCommand.parse(list.body(), "@reviewbot", null));
+        String id = stored.getFirst().id();
+        assertThat(host.replies.getLast()).contains("`" + id + "`", "Use AssertJ");
+        HostComment forget = host.addUserComment("@reviewbot forget " + id, null, null, null);
+        conversation.handle(host, event(forget), BotCommand.parse(forget.body(), "@reviewbot", null));
+        assertThat(host.replies.getLast()).contains("Forgot learning `" + id + "`");
+        assertThat(learnings.list(host, REF)).extracting(dev.reviewbot.learn.Learning::text)
+                .containsExactly("Use AssertJ, not Hamcrest, in tests.");
+        assertThat(host.notes.get("learnings")).contains("Review bot learnings", "Use AssertJ");
     }
 
     @Test

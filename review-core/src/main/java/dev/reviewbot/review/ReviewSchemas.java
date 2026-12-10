@@ -97,8 +97,14 @@ public final class ReviewSchemas {
     }
 
     private static ObjectNode chatSchema() {
-        ObjectNode root = object("reply");
-        ((ObjectNode) root.get("properties")).set("reply", string("The answer in Markdown."));
+        ObjectNode root = object("reply", "learning", "learning_path");
+        ObjectNode p = (ObjectNode) root.get("properties");
+        p.set("reply", string("The answer in Markdown."));
+        p.set("learning", string("Only when the developer rejects your review comment because of how their team works "
+                + "(a convention, a deliberate choice, 'we don't do it this way', 'won't fix'): that preference as one "
+                + "general instruction for future reviews, in the imperative. Otherwise an empty string."));
+        p.set("learning_path", string("A glob the learning is limited to (for example 'src/test/**'), or an empty "
+                + "string when it applies to the whole repository."));
         return root;
     }
 

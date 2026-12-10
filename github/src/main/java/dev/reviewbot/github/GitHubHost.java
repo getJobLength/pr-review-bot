@@ -461,6 +461,53 @@ public class GitHubHost implements PullRequestHost {
 
     // ---------------------------------------------------------------- plumbing
 
+    // ---------------------------------------------------------------- repository notes (an issue per note)
+
+    static final String NOTE_LABEL = "reviewbot";
+
+    private static String noteMarker(String key) {
+        return "<!-- reviewbot:note " + key + " -->";
+    }
+
+    /** The issue that holds a note: labelled {@value #NOTE_LABEL} and carrying the note's marker (lowest number wins). */
+    private Optional<JsonNode> noteIssue(PrRef ref, String key) {
+        URI uri = repo(ref).pathSegment("issues").queryParam("labels", NOTE_LABEL).queryParam("state", "all")
+                .queryParam("per_page", 100).build().toUri();
+        List<JsonNode> found = new ArrayList<>();
+        forEachPage(ref, uri, issue -> {
+            if (issue.path("pull_request").isMissingNode() && issue.path("body").asText("").contains(noteMarker(key))) {
+                found.add(issue);
+            }
+        });
+        return found.stream().min(java.util.Comparator.comparingLong(i -> i.path("number").asLong()));
+    }
+
+    @Override
+    public Optional<String> readRepoNote(PrRef ref, String key) {
+        return noteIssue(ref, key).map(i -> i.path("body").asText("").replace(noteMarker(key), "").strip());
+    }
+
+    @Override
+    public boolean writeRepoNote(PrRef ref, String key, String title, String markdown) {
+        String body = markdown.strip() + "\n\n" + noteMarker(key);
+        Optional<JsonNode> issue = noteIssue(ref, key);
+        if (issue.isPresent()) {
+            URI uri = repo(ref).pathSegment("issues", issue.get().path("number").asText()).build().toUri();
+            GitHubApi.check(send(ref, HttpMethod.PATCH, uri, mapper.createObjectNode().put("body", body)), "update note");
+            return true;
+        }
+        ObjectNode label = mapper.createObjectNode().put("name", NOTE_LABEL).put("color", "8250df")
+                .put("description", "Managed by the AI review bot");
+        GitHubApi.Response created = send(ref, HttpMethod.POST, repo(ref).pathSegment("labels").build().toUri(), label);
+        if (created.status() >= 300 && created.status() != 422) { // 422: the label already exists
+            log.warn("Could not create the {} label on {}: HTTP {}", NOTE_LABEL, ref, created.status());
+        }
+        ObjectNode create = mapper.createObjectNode().put("title", title).put("body", body);
+        create.putArray("labels").add(NOTE_LABEL);
+        GitHubApi.check(send(ref, HttpMethod.POST, repo(ref).pathSegment("issues").build().toUri(), create), "create note");
+        return true;
+    }
+
     private org.springframework.web.util.UriComponentsBuilder repo(PrRef ref) {
         return api.uri().pathSegment("repos", ref.owner(), ref.repo());
     }

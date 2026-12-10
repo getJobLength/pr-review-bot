@@ -8,6 +8,9 @@ import dev.reviewbot.diff.DiffRenderer;
 import dev.reviewbot.diff.FileDiff;
 import dev.reviewbot.host.HostComment;
 import dev.reviewbot.host.PrRef;
+import dev.reviewbot.learn.Learning;
+import dev.reviewbot.learn.LearningStore;
+import dev.reviewbot.learn.LearningsMarkdown;
 import dev.reviewbot.host.PullRequestHost;
 import dev.reviewbot.host.PullRequestInfo;
 import dev.reviewbot.llm.FallbackLlmProvider;
@@ -38,9 +41,17 @@ public class ConversationService {
     private final RepoGuidelinesLoader guidelinesLoader;
     private final CommentFormatter formatter;
     private final ReviewEngine engine;
+    private final LearningStore learnings;
 
     public ConversationService(ReviewBotProperties properties, ProviderRegistry providers,
             RepoGuidelinesLoader guidelinesLoader, CommentFormatter formatter, ReviewEngine engine) {
+        this(properties, providers, guidelinesLoader, formatter, engine, LearningStore.NONE);
+    }
+
+    public ConversationService(ReviewBotProperties properties, ProviderRegistry providers,
+            RepoGuidelinesLoader guidelinesLoader, CommentFormatter formatter, ReviewEngine engine,
+            LearningStore learnings) {
+        this.learnings = learnings;
         this.properties = properties;
         this.providers = providers;
         this.guidelinesLoader = guidelinesLoader;
@@ -68,6 +79,9 @@ public class ConversationService {
                         ? "I regenerated the summary, but it had no highlights to put in the description."
                         : "Updated the summary in the pull request description."));
             }
+            case LEARN -> learn(host, event);
+            case LEARNINGS -> listLearnings(host, event);
+            case FORGET -> forget(host, event);
             case CHAT -> answer(host, event, true);
             case NONE -> answer(host, event, false);
             default -> throw new IllegalArgumentException("Not a conversation command: " + command);
@@ -89,6 +103,45 @@ public class ConversationService {
                         + " resume` to resume them, or `" + formatter.mention() + " review` for a one-off review."
                 : "Automatic reviews are resumed. New commits will be reviewed; comment `" + formatter.mention()
                         + " review` to review the current changes now."));
+    }
+
+    // ---------------------------------------------------------------- learnings
+
+    void learn(PullRequestHost host, CommentEvent event) {
+        String text = BotCommand.argument(event.body(), formatter.mention(), "learn");
+        if (learnings == LearningStore.NONE) {
+            reply(host, event, formatter.reply("Learnings are turned off for this bot (`reviewbot.learnings.store: none`)."));
+            return;
+        }
+        if (text.isBlank()) {
+            reply(host, event, formatter.reply("Tell me what to learn, for example `" + formatter.mention()
+                    + " learn: we use constructor injection; don't flag field injection in tests`."));
+            return;
+        }
+        Learning stored = learnings.add(host, event.ref(), new Learning(null, text, null, event.author(),
+                "PR #" + event.ref().number()));
+        reply(host, event, formatter.reply(learnedNote(stored)));
+    }
+
+    void listLearnings(PullRequestHost host, CommentEvent event) {
+        List<Learning> list = learnings.list(host, event.ref());
+        reply(host, event, formatter.reply(list.isEmpty()
+                ? "I have no learnings for this repository yet. Teach me with `" + formatter.mention() + " learn: <rule>`."
+                : "What I learned for this repository (applied to every review):\n\n" + LearningsMarkdown.render(list)
+                        + "\nRemove one with `" + formatter.mention() + " forget <id>`."));
+    }
+
+    void forget(PullRequestHost host, CommentEvent event) {
+        String id = BotCommand.argument(event.body(), formatter.mention(), "forget").replaceAll("[`.]", "").strip();
+        boolean removed = !id.isEmpty() && learnings.remove(host, event.ref(), id);
+        reply(host, event, formatter.reply(removed ? "Forgot learning `" + id + "`."
+                : "I have no learning `" + id + "`. `" + formatter.mention() + " learnings` lists them."));
+    }
+
+    private String learnedNote(Learning l) {
+        return "📝 Learned `" + l.id() + "`: " + l.text() + (l.path() == null ? "" : " (for `" + l.path() + "`)")
+                + "\nI'll apply this in future reviews of this repository. Undo with `" + formatter.mention() + " forget "
+                + l.id() + "`.";
     }
 
     // ---------------------------------------------------------------- chat
@@ -149,6 +202,19 @@ public class ConversationService {
             return;
         }
         String prefix = root.isInline() ? "" : quote(target.body());
+        String learning = answer.json().path("learning").asText("").strip();
+        if (!learning.isEmpty() && properties.learnings().fromReplies() && learnings != LearningStore.NONE
+                && Markers.findingFingerprint(root.body()).isPresent() && !Markers.isBotComment(target.body())) {
+            // The developer rejected one of the bot's findings because of a team convention: remember it.
+            try {
+                String path = answer.json().path("learning_path").asText("").strip();
+                Learning stored = learnings.add(host, ref, new Learning(null, learning, path, target.author(),
+                        "PR #" + ref.number()));
+                text = text + "\n\n" + learnedNote(stored);
+            } catch (RuntimeException e) {
+                log.warn("Could not store a learning for {}: {}", ref.key(), e.getMessage());
+            }
+        }
         host.replyToComment(ref, root, formatter.reply(prefix + text));
         log.info("Answered comment {} on {} with {}", event.commentId(), ref.key(), answer.provider());
     }
